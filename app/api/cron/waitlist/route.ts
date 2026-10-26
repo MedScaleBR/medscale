@@ -3,6 +3,8 @@ import { requireCronAuth } from '@/lib/cron-auth'
 import { createAdminClient } from '@/lib/supabase/server'
 import { sendWaitlistTemplate, sendWaitlistSpecificTemplate } from '@/lib/whatsapp/send'
 import { decryptToken } from '@/lib/crypto'
+import { templateApprovalCache } from '@/lib/whatsapp/templates/ensure'
+import { WAITLIST_SLOT_AVAILABLE, WAITLIST_SLOT_SPECIFIC } from '@/lib/whatsapp/templates/registry'
 import { getAvailableSlots, isSlotAvailable } from '@/lib/google/availability'
 import { trackWaitlistPatientNotified } from '@/lib/analytics/posthog-server'
 import { partitionWaitlist, formatBotSlot, type WaitlistRow } from '@/lib/waitlist/match'
@@ -66,6 +68,19 @@ export async function POST(req: NextRequest) {
 
   let notified = 0
   const errors: string[] = []
+  // Sem o template aprovado na WABA o envio falharia: pula a account (sem
+  // marcar notified_at, para tentar de novo quando aprovar).
+  const isApproved = templateApprovalCache(supabase)
+  const loggedSkip = new Set<string>()
+  const templateReady = async (accountId: string, template: string) => {
+    if (await isApproved(accountId, template)) return true
+    const key = `${accountId}:${template}`
+    if (!loggedSkip.has(key)) {
+      loggedSkip.add(key)
+      console.warn(`[waitlist] template não aprovado, account pulada account=${accountId} template=${template}`)
+    }
+    return false
+  }
   const markNotified = (id: string) =>
     supabase.from('waitlist').update({ notified_at: new Date().toISOString() }).eq('id', id)
 
@@ -74,6 +89,7 @@ export async function POST(req: NextRequest) {
     const workspace = workspaceById.get(entry.workspace_id)
     const conn = connByAccount.get(entry.account_id)
     if (!workspace || !conn?.phone_number_id || !conn?.meta_token) continue
+    if (!(await templateReady(entry.account_id, WAITLIST_SLOT_AVAILABLE.name))) continue
 
     try {
       const slotsFound: string[] = []
@@ -115,6 +131,7 @@ export async function POST(req: NextRequest) {
     const workspace = workspaceById.get(entry.workspace_id)
     const conn = connByAccount.get(entry.account_id)
     if (!workspace || !conn?.phone_number_id || !conn?.meta_token || !entry.desired_date) continue
+    if (!(await templateReady(entry.account_id, WAITLIST_SLOT_SPECIFIC.name))) continue
 
     try {
       let slot: string | null = null

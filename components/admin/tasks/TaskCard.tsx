@@ -15,11 +15,13 @@ const KIND_BADGE: Record<'task' | AccountTaskSourceType, { label: string; classN
   task: { label: 'Tarefa', className: 'bg-[var(--navy-06)] text-gray-500' },
   cost_alert: { label: 'Alerta', className: 'border border-amber-200 bg-amber-50 text-amber-900' },
   feedback: { label: 'Feedback', className: 'bg-[var(--cyan-10)] text-[var(--cyan-dark)]' },
+  template_alert: { label: 'WhatsApp', className: 'border border-red-200 bg-red-50 text-red-700' },
 }
 
 const SOURCE_LABEL: Record<AccountTaskSourceType, string> = {
   cost_alert: 'Custos',
   feedback: 'Feedback',
+  template_alert: 'Templates WhatsApp',
 }
 
 function KindBadge({ kind }: { kind: 'task' | AccountTaskSourceType }) {

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest, NextResponse, after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { resolveActiveSession } from '@/lib/session/server'
 import { parseProviderFields } from '@/lib/billing/validation'
@@ -8,6 +8,8 @@ import {
   parseOutsourcedFields,
 } from '@/lib/outsourced/config'
 import { PENDING_EXTERNAL_STATUS, type Database } from '@/types/database'
+import { ensureTemplates } from '@/lib/whatsapp/templates/ensure'
+import { CONSULTA_CONFIRMADA, SOLICITACAO_AGENDAMENTO } from '@/lib/whatsapp/templates/registry'
 
 type WorkspaceUpdate = Database['public']['Tables']['workspaces']['Update']
 
@@ -30,6 +32,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   const update: WorkspaceUpdate = {}
+  let outsourcedTurnedOn = false
   for (const field of [
     'name',
     'address',
@@ -83,6 +86,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       }
     }
     Object.assign(update, outsourced.value)
+    outsourcedTurnedOn =
+      !isOutsourcedWorkspace(currentFlags) && isOutsourcedWorkspace({ ...currentFlags, ...outsourced.value })
   }
 
   // Só pode existir uma workspace padrão por account — desmarca as outras.
@@ -100,5 +105,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     .single()
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+
+  // Ligou o terceirizado: cria os templates dele na WABA depois da resposta.
+  // Até a Meta aprovar, a unidade agenda no fluxo nativo (ver getAccountUnits).
+  if (outsourcedTurnedOn) {
+    const accountId = session.accountId
+    after(() => ensureTemplates(accountId, { only: [SOLICITACAO_AGENDAMENTO.name, CONSULTA_CONFIRMADA.name] }))
+  }
+
   return NextResponse.json(data)
 }

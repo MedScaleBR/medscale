@@ -29,7 +29,7 @@ const PLAN_FILTER_ITEMS = {
 
 const PLAN_RANK: Record<AccountPlan, number> = { essencial: 0, avancado: 1, premium: 2 }
 
-type StatusChip = 'all' | 'active' | 'inactive' | 'overdue'
+type StatusChip = 'all' | 'active' | 'inactive' | 'overdue' | 'templates'
 
 type SortField = 'name' | 'plan' | 'is_active' | 'modules' | 'members' | 'cost' | 'tasks' | 'created_at'
 
@@ -168,6 +168,7 @@ export function AccountsTable({ accounts }: { accounts: AccountListRow[] }) {
       active: searched.filter((a) => a.is_active).length,
       inactive: searched.filter((a) => !a.is_active).length,
       overdue: searched.filter((a) => a.overdueTasks > 0).length,
+      templates: searched.filter((a) => a.templateProblems > 0).length,
     }),
     [searched]
   )
@@ -177,6 +178,7 @@ export function AccountsTable({ accounts }: { accounts: AccountListRow[] }) {
       if (statusFilter === 'active') return a.is_active
       if (statusFilter === 'inactive') return !a.is_active
       if (statusFilter === 'overdue') return a.overdueTasks > 0
+      if (statusFilter === 'templates') return a.templateProblems > 0
       return true
     })
     return [...rows].sort((a, b) => {
@@ -242,6 +244,9 @@ export function AccountsTable({ accounts }: { accounts: AccountListRow[] }) {
           <FilterChip active={statusFilter === 'overdue'} onClick={() => selectStatus('overdue')}>
             Com tarefa vencida {chipCounts.overdue}
           </FilterChip>
+          <FilterChip active={statusFilter === 'templates'} onClick={() => selectStatus('templates')}>
+            Com template com problema {chipCounts.templates}
+          </FilterChip>
         </div>
       </div>
 
@@ -276,7 +281,14 @@ export function AccountsTable({ accounts }: { accounts: AccountListRow[] }) {
                         >
                           {a.name}
                         </Link>
-                        <p className="text-xs text-gray-400">{a.slug}</p>
+                        <p className="text-xs text-gray-400">
+                          {a.slug}
+                          {a.templateProblems > 0 && (
+                            <span className="ml-2 text-red-500">
+                              {a.templateProblems} {a.templateProblems === 1 ? 'template com problema' : 'templates com problema'}
+                            </span>
+                          )}
+                        </p>
                       </td>
                       <td className="px-5 py-3">
                         <PlanBadge plan={a.plan} />

@@ -779,7 +779,7 @@ export async function processIncomingMessage(params: ProcessMessageParams) {
       .maybeSingle()
 
     if (apptToCancel) {
-      const outsourced = allUnitById.get(apptToCancel.workspace_id ?? '')?.isOutsourced === true
+      const outsourced = allUnitById.get(apptToCancel.workspace_id ?? '')?.outsourcedConfigured === true
       await supabase.from('appointments').update({ status: 'cancelado' }).eq('id', apptToCancel.id)
 
       if (apptToCancel.gcal_event_id && apptToCancel.workspace_id) {

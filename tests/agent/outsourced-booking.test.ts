@@ -65,7 +65,7 @@ const CLAUDE_OK = `Consulta confirmada!\nAGENDAMENTO_CONFIRMADO: ${SLOT}\nCONVEN
 const BOOKING_FAILED = 'Poxa, esse horário acabou de ficar indisponível. Pode escolher outro horário entre os que te passei, por favor?'
 
 function outsourced() {
-  state.units = [{ ...UNIT, isOutsourced: true, externalClinicPhone: CLINIC_PHONE, name: 'IAD Pituba' }]
+  state.units = [{ ...UNIT, isOutsourced: true, outsourcedConfigured: true, externalClinicPhone: CLINIC_PHONE, name: 'IAD Pituba' }]
 }
 
 function completePatient() {

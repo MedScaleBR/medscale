@@ -246,6 +246,25 @@ select cron.schedule(
   $$
 );
 
+-- SYNC-TEMPLATES: templates do WhatsApp por WABA — revisita na Meta o que está
+-- em aprovação, com erro ou sem sincronizar há 7 dias. O caminho principal é o
+-- webhook (message_template_status_update); isto é a rede de segurança.
+-- 06:40 UTC = 03:40 em São Paulo. Ver app/api/cron/sync-templates.
+select cron.schedule(
+  'sync-templates',
+  '40 6 * * *',
+  $$
+    select net.http_post(
+      url     := 'https://medscalebr.com/api/cron/sync-templates',
+      headers := jsonb_build_object(
+        'Content-Type',  'application/json',
+        'Authorization', 'Bearer ' || public.cron_secret()
+      ),
+      body    := '{}'::jsonb
+    );
+  $$
+);
+
 -- ============================================================
 -- 3. VERIFICAÇÃO
 -- ============================================================

@@ -6,6 +6,8 @@ import { markEventConfirmed } from '@/lib/google/calendar'
 import { applyAppointmentRevenue } from '@/lib/revenue/cycle'
 import { confirmedMessage } from '@/lib/outsourced/messages'
 import { TEMPLATE_CONSULTA_CONFIRMADA, buildConsultaConfirmadaParams } from '@/lib/outsourced/templates'
+import { notifyOutsourcedIssue } from '@/lib/outsourced/notify'
+import { isTemplateApproved } from '@/lib/whatsapp/templates/ensure'
 
 type Appointment = Database['public']['Tables']['appointments']['Row']
 type SupabaseAdmin = ReturnType<typeof createAdminClient>
@@ -115,6 +117,16 @@ async function notifyPatient(supabase: SupabaseAdmin, appt: Appointment): Promis
   const token = decryptToken(bot.meta_token)
   if (windowOpen) {
     await sendWhatsAppMessage({ to: appt.patient_phone, message: content, phoneNumberId: bot.phone_number_id, token })
+  } else if (!(await isTemplateApproved(appt.account_id, TEMPLATE_CONSULTA_CONFIRMADA, supabase))) {
+    // Fora da janela só o template chega ao paciente; sem ele aprovado, a equipe avisa.
+    console.error(`[outsourced] consulta_confirmada não aprovado, aviso manual appointment=${appt.id}`)
+    await notifyOutsourcedIssue({
+      accountId: appt.account_id,
+      workspaceId: appt.workspace_id,
+      appointmentId: appt.id,
+      reason: 'confirmacao_paciente_manual',
+    })
+    return
   } else {
     await sendTemplateMessage({
       to: appt.patient_phone,

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest, NextResponse, after } from 'next/server'
 import * as Sentry from '@sentry/nextjs'
 import { createClient } from '@/lib/supabase/server'
 import { encryptToken } from '@/lib/crypto'
@@ -14,7 +14,7 @@ import {
   generatePin,
   isEmbeddedSignupConfigured,
 } from '@/lib/meta/embedded-signup'
-import { ensureWhatsAppTemplates } from '@/lib/meta/whatsapp-templates'
+import { ensureTemplates } from '@/lib/whatsapp/templates/ensure'
 
 // Única porta de entrada para conectar o WhatsApp da Clara. Nada é gravado
 // antes dos quatro passos da Meta darem certo: uma conexão pela metade é pior
@@ -77,16 +77,21 @@ export async function POST(req: NextRequest) {
 
   invalidateBotConfigCache(session.accountId)
 
-  // Templates do lembrete e da lista de espera. Não bloqueia a conexão: o bot
-  // responde sem eles, e dá para recriar com scripts/whatsapp-templates.ts.
-  const templates = await ensureWhatsAppTemplates(waba_id, businessToken)
-  if (templates.failed.length > 0) {
-    Sentry.captureMessage('Falha ao criar templates do WhatsApp', {
-      level: 'warning',
-      tags: { area: 'meta', flow: 'embedded_signup' },
-      extra: { account_id: session.accountId, waba_id, failed: templates.failed },
-    })
-  }
+  // Templates que a account precisa (lembrete, lista de espera, terceirizado),
+  // depois da resposta: a tela não espera a Meta, e falha só vira status em
+  // whatsapp_templates (visível em Configurações e no /admin).
+  const accountId = session.accountId
+  after(async () => {
+    const results = await ensureTemplates(accountId)
+    const failed = results.filter((r) => r.action === 'failed')
+    if (failed.length > 0) {
+      Sentry.captureMessage('Falha ao criar templates do WhatsApp', {
+        level: 'warning',
+        tags: { area: 'meta', flow: 'embedded_signup' },
+        extra: { account_id: accountId, waba_id, failed: failed.map((f) => ({ name: f.name, status: f.status })) },
+      })
+    }
+  })
   await trackBotWizardCompleted(session.userId, {
     workspace_id: session.workspaceId,
     account_id: session.accountId,

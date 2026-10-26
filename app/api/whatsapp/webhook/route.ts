@@ -12,6 +12,7 @@ import { confirmReminderAppointment } from '@/lib/whatsapp/confirm-appointment'
 import { resolveClinicSender, processClinicReplyMessage } from '@/lib/outsourced/clinic-reply'
 import { notifyOutsourcedIssue } from '@/lib/outsourced/notify'
 import type { ClinicSenderMatch } from '@/lib/outsourced/config'
+import { TEMPLATE_WEBHOOK_FIELDS, handleTemplateWebhookChange } from '@/lib/whatsapp/templates/webhook'
 
 // Valida a assinatura HMAC enviada pela Meta para garantir que o payload
 // realmente veio da Meta e não foi forjado. `secret` é o App Secret do App
@@ -81,6 +82,27 @@ export async function POST(req: NextRequest) {
       hasSignatureHeader: Boolean(signature),
     })
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
+  }
+
+  // Status/categoria de template chegam por WABA (entry.id), sem
+  // phone_number_id. Desviados antes do roteamento de mensagens: nunca caem em
+  // account_not_found nem passam pelo fluxo de paciente.
+  type WebhookChange = { field?: string; value?: Record<string, unknown> }
+  const templateChanges = ((body?.entry ?? []) as { id?: string; changes?: WebhookChange[] }[]).flatMap((e) =>
+    (e?.changes ?? [])
+      .filter((c) => TEMPLATE_WEBHOOK_FIELDS.has(c?.field ?? ''))
+      .map((change) => ({ change, wabaId: String(e.id ?? '') }))
+  )
+  if (templateChanges.length > 0) {
+    after(async () => {
+      for (const { change, wabaId } of templateChanges) {
+        if (!wabaId) continue
+        await handleTemplateWebhookChange(change, wabaId).catch(() =>
+          console.error(`[templates] webhook falhou waba=${wabaId} field=${change.field}`)
+        )
+      }
+    })
+    return NextResponse.json({ status: 'ok' })
   }
 
   if (!value?.messages) {

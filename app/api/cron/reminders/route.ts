@@ -3,6 +3,8 @@ import { requireCronAuth } from '@/lib/cron-auth'
 import { createAdminClient } from '@/lib/supabase/server'
 import { sendReminderTemplate } from '@/lib/whatsapp/send'
 import { decryptToken } from '@/lib/crypto'
+import { templateApprovalCache } from '@/lib/whatsapp/templates/ensure'
+import { APPOINTMENT_REMINDER } from '@/lib/whatsapp/templates/registry'
 
 // Disparado pelo Supabase pg_cron (ver supabase/cron.sql) uma vez por hora, no
 // ponto. Envia lembrete de consulta a pacientes com consulta entre 23h e 25h no
@@ -48,12 +50,26 @@ export async function POST(req: NextRequest) {
   const connByAccount = new Map((botConfigs ?? []).map((c) => [c.account_id, c]))
 
   let sent = 0
+  let skipped = 0
   const errors: string[] = []
+  const isApproved = templateApprovalCache(supabase)
+  const loggedSkip = new Set<string>()
 
   for (const appt of appointments) {
     const workspace = workspaceById.get(appt.workspace_id)
     const conn = connByAccount.get(appt.account_id)
     if (!workspace || !conn?.phone_number_id || !conn?.meta_token) continue
+
+    // Template não aprovado na WABA: o envio falharia. Fica para a próxima
+    // hora (reminder_sent continua false) — e a janela de 23–25h decide o resto.
+    if (!(await isApproved(appt.account_id, APPOINTMENT_REMINDER.name))) {
+      skipped += 1
+      if (!loggedSkip.has(appt.account_id)) {
+        loggedSkip.add(appt.account_id)
+        console.warn(`[reminders] template não aprovado, account pulada account=${appt.account_id} template=${APPOINTMENT_REMINDER.name}`)
+      }
+      continue
+    }
 
     const scheduledAt = new Date(appt.scheduled_at)
     const structuredAddress = [workspace.address, workspace.city, workspace.state, workspace.zip_code]
@@ -91,5 +107,5 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  return NextResponse.json({ sent, total: appointments.length, errors })
+  return NextResponse.json({ sent, skipped, total: appointments.length, errors })
 }

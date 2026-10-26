@@ -442,5 +442,15 @@ ESLint; o build roda os dois e para no primeiro erro.
   (`select public.cron_secret();` no SQL Editor) e nas env vars de produção da Vercel.
 - O lembrete só é enviado para consultas entre 23h e 25h no futuro (janela de ~1h em torno de
   24h antes) — não espere um envio imediato ao criar a consulta.
-- O template `appointment_reminder` precisa estar **aprovado** pela Meta antes de poder ser
-  usado — templates novos ficam em revisão por até 24h.
+- O template `appointment_reminder_2` precisa estar **aprovado** na WABA da account. O app
+  cria e acompanha os templates sozinho (texto em `lib/whatsapp/templates/registry.ts`,
+  status em `whatsapp_templates`); enquanto não estiver `approved`, o cron pula a account e
+  loga `[reminders] template não aprovado`. Veja o status no `/admin` (conta → Templates do
+  WhatsApp) e use "Sincronizar templates". Templates novos ficam em revisão por até 24h.
+
+**Templates do WhatsApp (uma vez por ambiente)**
+- Rode `supabase/migration_whatsapp_templates.sql` no SQL Editor, faça o deploy e depois
+  `npm run whatsapp:templates` (backfill de todas as accounts conectadas).
+- App Dashboard da Meta → WhatsApp → Configuration → Webhook fields: assine
+  `message_template_status_update` e `template_category_update`.
+- Rode a entrada `sync-templates` de `supabase/cron.sql`.

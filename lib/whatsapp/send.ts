@@ -1,6 +1,11 @@
 import { toWhatsAppMarkup } from '@/lib/bot/rich-text'
 import { graphUrl } from '@/lib/meta/graph'
-import { TEMPLATE_LANGUAGE } from '@/lib/outsourced/templates'
+import {
+  APPOINTMENT_REMINDER,
+  WAITLIST_SLOT_AVAILABLE,
+  WAITLIST_SLOT_SPECIFIC,
+  getTemplate,
+} from '@/lib/whatsapp/templates/registry'
 
 interface SendMessageParams {
   to: string // formato E.164: +5511999999999
@@ -70,8 +75,8 @@ export async function sendReminderTemplate({
       to,
       type: 'template',
       template: {
-        name: 'appointment_reminder_2', // template aprovado pela Meta
-        language: { code: 'pt_BR' },
+        name: APPOINTMENT_REMINDER.name,
+        language: { code: APPOINTMENT_REMINDER.language },
         components: [
           {
             type: 'body',
@@ -132,8 +137,8 @@ export async function sendWaitlistTemplate({
       to,
       type: 'template',
       template: {
-        name: 'waitlist_slot_available', // template aprovado pela Meta
-        language: { code: 'pt_BR' },
+        name: WAITLIST_SLOT_AVAILABLE.name,
+        language: { code: WAITLIST_SLOT_AVAILABLE.language },
         components: [
           {
             type: 'body',
@@ -185,8 +190,8 @@ export async function sendWaitlistSpecificTemplate({
       to,
       type: 'template',
       template: {
-        name: 'waitlist_slot_specific',
-        language: { code: 'pt_BR' },
+        name: WAITLIST_SLOT_SPECIFIC.name,
+        language: { code: WAITLIST_SLOT_SPECIFIC.language },
         components: [
           {
             type: 'body',
@@ -231,7 +236,7 @@ export async function sendTemplateMessage({ to, phoneNumberId, token, templateNa
       type: 'template',
       template: {
         name: templateName,
-        language: { code: TEMPLATE_LANGUAGE },
+        language: { code: getTemplate(templateName)?.language ?? 'pt_BR' },
         components: [{ type: 'body', parameters: parameters.map((text) => ({ type: 'text', text })) }],
       },
     }),

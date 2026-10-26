@@ -1,8 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextRequest, NextResponse, after } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import type { Database } from '@/types/database'
+import { ensureTemplates } from '@/lib/whatsapp/templates/ensure'
 
 type AccountUpdate = Database['public']['Tables']['accounts']['Update']
+
+// Módulos que dependem de template do WhatsApp (lembrete e avisos de vaga).
+const TEMPLATE_MODULES = ['agenda', 'waitlist']
 
 async function requireMedscaleAdmin() {
   const supabase = await createClient()
@@ -29,7 +33,21 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (field in body) update[field] = body[field]
   }
 
+  let previousModules: string[] | null = null
+  if (Array.isArray(update.modules)) {
+    const { data: current } = await supabase.from('accounts').select('modules').eq('id', id).maybeSingle()
+    previousModules = (current?.modules as string[] | null) ?? []
+  }
+
   const { data, error } = await supabase.from('accounts').update(update).eq('id', id).select().single()
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+
+  // Ativou agenda ou lista de espera: cria os templates na WABA depois da resposta.
+  const nextModules = (update.modules ?? []) as string[]
+  const before = previousModules
+  if (before && TEMPLATE_MODULES.some((m) => nextModules.includes(m) && !before.includes(m))) {
+    after(() => ensureTemplates(id))
+  }
+
   return NextResponse.json(data)
 }

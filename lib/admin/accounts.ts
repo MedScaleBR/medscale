@@ -3,6 +3,7 @@ import type { AccountPlan, AccountTaskStatus, Database, ModuleSlug } from '@/typ
 import { MAX_EVENTS } from '@/lib/admin/cost-alerts'
 import { OPEN_TASK_STATUSES, isOverdue, saoPauloDate } from '@/lib/admin/queue'
 import { fetchAllPages } from '@/lib/supabase/paginate'
+import { getTemplateProblemCounts } from '@/lib/whatsapp/templates/admin'
 
 // Lista de accounts do /admin: accounts + memberships ativas + custo dos
 // últimos 30 dias + tarefas abertas, em 4 consultas paralelas (sem N+1, cada
@@ -58,6 +59,8 @@ export interface AccountListRow {
   openTasks: number
   /** Abertas com due_date anterior a hoje em São Paulo. */
   overdueTasks: number
+  /** Templates do WhatsApp com problema na WABA da account. */
+  templateProblems: number
 }
 
 export interface AccountsOverview {
@@ -87,6 +90,8 @@ export function buildAccountRows(input: {
   tasks: { account_id: string | null; due_date: string | null; status: AccountTaskStatus }[]
   /** YYYY-MM-DD em São Paulo. */
   today: string
+  /** account_id → templates com problema. */
+  templateProblems?: Map<string, number>
 }): AccountListRow[] {
   const members = new Map<string, number>()
   for (const m of input.memberships) members.set(m.account_id, (members.get(m.account_id) ?? 0) + 1)
@@ -115,6 +120,7 @@ export function buildAccountRows(input: {
     cost30d: costs.get(a.id) ?? 0,
     openTasks: open.get(a.id) ?? 0,
     overdueTasks: overdue.get(a.id) ?? 0,
+    templateProblems: input.templateProblems?.get(a.id) ?? 0,
   }))
 }
 
@@ -126,7 +132,7 @@ export async function getAccountsOverview(
 
   // Tudo paginado em blocos de 1000 (teto do PostgREST), com ordem estável:
   // uma lista ou soma cortada em 1000 linhas sairia errada sem aviso.
-  const [accountsRes, membershipsRes, costsRes, tasksRes] = await Promise.all([
+  const [accountsRes, membershipsRes, costsRes, tasksRes, templateProblems] = await Promise.all([
     fetchAllPages((from, to) =>
       supabase
         .from('accounts')
@@ -158,6 +164,7 @@ export async function getAccountsOverview(
         .order('id')
         .range(from, to),
     ),
+    getTemplateProblemCounts(supabase),
   ])
 
   const rows = buildAccountRows({
@@ -166,6 +173,7 @@ export async function getAccountsOverview(
     costs: costsRes.rows,
     tasks: tasksRes.rows,
     today: saoPauloDate(now),
+    templateProblems,
   })
 
   const error = accountsRes.error ?? membershipsRes.error ?? costsRes.error ?? tasksRes.error ?? null

@@ -5,6 +5,8 @@ import { createClient } from '@/lib/supabase/server'
 import { resolveActiveSession } from '@/lib/session/server'
 import { UnitDetailForm } from '@/components/locais/UnitDetailForm'
 import { AvailabilitySettings } from '@/components/configuracoes/AvailabilitySettings'
+import { SOLICITACAO_AGENDAMENTO } from '@/lib/whatsapp/templates/registry'
+import type { WhatsAppTemplateStatus } from '@/types/database'
 
 export default async function UnitPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -25,6 +27,23 @@ export default async function UnitPage({ params }: { params: Promise<{ id: strin
   ])
   const canManage = session.role === 'owner' || session.role === 'admin'
 
+  // Status do template de solicitação à clínica parceira (só owner/admin; a
+  // RLS de whatsapp_templates também não devolve nada para member).
+  let solicitacaoStatus: WhatsAppTemplateStatus | null = null
+  if (canManage) {
+    const { data: conn } = await supabase.from('bot_config').select('waba_id').eq('account_id', session.accountId).maybeSingle()
+    if (conn?.waba_id) {
+      const { data: tpl } = await supabase
+        .from('whatsapp_templates')
+        .select('status')
+        .eq('waba_id', conn.waba_id)
+        .eq('name', SOLICITACAO_AGENDAMENTO.name)
+        .eq('language', SOLICITACAO_AGENDAMENTO.language)
+        .maybeSingle()
+      solicitacaoStatus = tpl?.status ?? null
+    }
+  }
+
   return (
     <div className="max-w-3xl space-y-6">
       <div>
@@ -38,6 +57,7 @@ export default async function UnitPage({ params }: { params: Promise<{ id: strin
       <UnitDetailForm
         workspace={workspace}
         canManage={canManage}
+        solicitacaoStatus={solicitacaoStatus}
       />
       <section className="rounded-xl border border-[var(--navy-06)] bg-white p-6 shadow-[var(--shadow-sm)]">
         <h2 className="mb-4 text-xs font-medium uppercase tracking-wide text-gray-500">Expediente presencial</h2>

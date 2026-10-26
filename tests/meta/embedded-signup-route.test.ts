@@ -7,12 +7,15 @@ const g = vi.hoisted(() => ({
   session: { userId: 'u1', accountId: 'acc1', workspaceId: 'w1', role: 'owner', modules: [] },
   steps: [] as string[],
   failOn: null as string | null,
-  templatesResult: { created: [], existing: [], failed: [] } as {
-    created: string[]
-    existing: string[]
-    failed: { name: string; error: string }[]
-  },
+  templatesResult: [] as { name: string; language: string; status: string; action: string }[],
+  afterCallbacks: [] as Array<() => unknown>,
 }))
+
+// `after()` só funciona dentro de um request scope do Next — aqui vira uma fila.
+vi.mock('next/server', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('next/server')>()
+  return { ...actual, after: (fn: () => unknown) => g.afterCallbacks.push(fn) }
+})
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => g.supabase.client,
@@ -41,9 +44,9 @@ vi.mock('@/lib/meta/embedded-signup', () => ({
   fetchPhoneNumberInfo: () => step('info', { displayPhoneNumber: '+55 11 98888-0000', verifiedName: 'Clínica X' }),
   generatePin: () => '123456',
 }))
-vi.mock('@/lib/meta/whatsapp-templates', () => ({
-  ensureWhatsAppTemplates: async () => {
-    g.steps.push('templates')
+vi.mock('@/lib/whatsapp/templates/ensure', () => ({
+  ensureTemplates: async (accountId: string) => {
+    g.steps.push(`templates:${accountId}`)
     return g.templatesResult
   },
 }))
@@ -59,10 +62,17 @@ const req = (body: Record<string, unknown> = { code: 'c1', waba_id: 'waba-1', ph
     headers: { 'Content-Type': 'application/json' },
   })
 
+async function runAfter() {
+  const callbacks = [...g.afterCallbacks]
+  g.afterCallbacks.length = 0
+  for (const cb of callbacks) await cb()
+}
+
 beforeEach(() => {
   g.steps = []
   g.failOn = null
-  g.templatesResult = { created: [], existing: [], failed: [] }
+  g.afterCallbacks = []
+  g.templatesResult = []
   g.session = { userId: 'u1', accountId: 'acc1', workspaceId: 'w1', role: 'owner', modules: [] }
   g.supabase = createSupabaseMock({
     bot_config: { upsert: { data: { id: 'bc1' }, error: null } },
@@ -74,7 +84,10 @@ describe('POST /api/whatsapp/embedded-signup', () => {
     const res = await POST(req())
 
     expect(res.status).toBe(200)
-    expect(g.steps).toEqual(['exchange', 'subscribe', 'register', 'info', 'templates'])
+    // Templates só depois da resposta.
+    expect(g.steps).toEqual(['exchange', 'subscribe', 'register', 'info'])
+    await runAfter()
+    expect(g.steps).toEqual(['exchange', 'subscribe', 'register', 'info', 'templates:acc1'])
 
     const upsert = g.supabase.callsTo('bot_config', 'upsert')[0]
     expect(upsert.payload).toMatchObject({
@@ -124,7 +137,8 @@ describe('POST /api/whatsapp/embedded-signup', () => {
     const res = await POST(req({ code: 'c1', waba_id: 'waba-1', coexistence: true }))
 
     expect(res.status).toBe(200)
-    expect(g.steps).toEqual(['exchange', 'subscribe', 'lookup', 'info', 'templates'])
+    await runAfter()
+    expect(g.steps).toEqual(['exchange', 'subscribe', 'lookup', 'info', 'templates:acc1'])
     expect(g.supabase.callsTo('bot_config', 'upsert')[0].payload).toMatchObject({
       waba_id: 'waba-1',
       phone_number_id: 'pn-waba',
@@ -141,9 +155,10 @@ describe('POST /api/whatsapp/embedded-signup', () => {
   })
 
   it('falha nos templates não derruba a conexão, mas vai para o Sentry', async () => {
-    g.templatesResult = { created: [], existing: [], failed: [{ name: 'appointment_reminder_2', error: 'x' }] }
+    g.templatesResult = [{ name: 'appointment_reminder_2', language: 'pt_BR', status: 'no_permission', action: 'failed' }]
 
     const res = await POST(req())
+    await runAfter()
 
     expect(res.status).toBe(200)
     expect(g.supabase.callsTo('bot_config', 'upsert')).toHaveLength(1)

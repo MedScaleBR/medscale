@@ -12,7 +12,16 @@ import { PENDING_EXTERNAL_STATUS } from '@/types/database'
 const g = vi.hoisted(() => ({
   supabase: null as unknown,
   resolveActiveSession: vi.fn(),
+  afterCallbacks: [] as Array<() => unknown>,
+  ensureTemplates: vi.fn(async () => []),
 }))
+
+// `after()` só funciona dentro de um request scope do Next — aqui vira uma fila.
+vi.mock('next/server', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('next/server')>()
+  return { ...actual, after: (fn: () => unknown) => g.afterCallbacks.push(fn) }
+})
+vi.mock('@/lib/whatsapp/templates/ensure', () => ({ ensureTemplates: g.ensureTemplates }))
 
 vi.mock('@/lib/session/server', () => ({ resolveActiveSession: g.resolveActiveSession }))
 vi.mock('@/lib/supabase/server', () => ({
@@ -49,6 +58,8 @@ describe('PATCH /api/workspaces/[id] — agendamento terceirizado', () => {
   beforeEach(() => {
     g.resolveActiveSession.mockReset()
     g.resolveActiveSession.mockResolvedValue({ accountId: 'a1', role: 'owner' })
+    g.afterCallbacks = []
+    g.ensureTemplates.mockClear()
     setup()
   })
 
@@ -71,6 +82,19 @@ describe('PATCH /api/workspaces/[id] — agendamento terceirizado', () => {
     expect(res.status).toBe(200)
     const [upd] = mock.callsTo('workspaces', 'update')
     expect(upd.payload).toEqual({ is_outsourced: true, external_clinic_phone: '5571999990000' })
+  })
+
+  it('ligar cria os templates do terceirizado depois da resposta', async () => {
+    await patch({ is_outsourced: true, external_clinic_phone: '(71) 99999-0000' })
+    expect(g.ensureTemplates).not.toHaveBeenCalled()
+    for (const cb of g.afterCallbacks) await cb()
+    expect(g.ensureTemplates).toHaveBeenCalledWith('a1', { only: ['solicitacao_agendamento', 'consulta_confirmada'] })
+  })
+
+  it('salvar unidade já terceirizada não recria templates', async () => {
+    setup({ is_outsourced: true, external_clinic_phone: '5571999990000' })
+    await patch({ is_outsourced: true, external_clinic_phone: '(71) 99999-0000' })
+    expect(g.afterCallbacks).toHaveLength(0)
   })
 
   it('telefone inválido devolve 400', async () => {

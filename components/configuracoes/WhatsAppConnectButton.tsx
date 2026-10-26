@@ -15,6 +15,8 @@ interface Props {
   isConfigured: boolean
   appId: string
   configId: string
+  /** Refaz o Embedded Signup numa conta já conectada (ex.: token sem permissão de templates). */
+  reconnect?: boolean
 }
 
 // A Meta não deixa desregistrar pela API um número em Coexistence: o nosso
@@ -26,7 +28,7 @@ const INSTRUCAO_DESCONEXAO_COEXISTENCE =
 // qualquer um registra, e o forjador passaria waba_id/phone_number_id nossos.
 const ORIGENS_META = ['https://www.facebook.com', 'https://web.facebook.com']
 
-export function WhatsAppConnectButton({ isConnected, isCoexistence, whatsappNumber, isConfigured, appId, configId }: Props) {
+export function WhatsAppConnectButton({ isConnected, isCoexistence, whatsappNumber, isConfigured, appId, configId, reconnect = false }: Props) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const sessionInfo = useRef<{ waba_id?: string; phone_number_id?: string; coexistence?: boolean }>({})
@@ -73,7 +75,7 @@ export function WhatsAppConnectButton({ isConnected, isCoexistence, whatsappNumb
   // consumiria a ativação do gesto e o Chrome bloquearia o popup em silêncio.
   const [sdkReady, setSdkReady] = useState(false)
   useEffect(() => {
-    if (!isConfigured || isConnected) return
+    if (!isConfigured || (isConnected && !reconnect)) return
     let ativo = true
     loadFbSdk(appId)
       .then(() => {
@@ -85,7 +87,7 @@ export function WhatsAppConnectButton({ isConnected, isCoexistence, whatsappNumb
     return () => {
       ativo = false
     }
-  }, [isConfigured, isConnected, appId])
+  }, [isConfigured, isConnected, reconnect, appId])
 
   const handleConnect = () => {
     if (!window.FB) {
@@ -163,7 +165,7 @@ export function WhatsAppConnectButton({ isConnected, isCoexistence, whatsappNumb
     window.location.reload()
   }
 
-  if (isConnected) {
+  if (isConnected && !reconnect) {
     return (
       <div className="space-y-2">
         <div className="flex items-center gap-3">
@@ -202,7 +204,9 @@ export function WhatsAppConnectButton({ isConnected, isCoexistence, whatsappNumb
             ? 'Conectando...'
             : !sdkReady
               ? 'Carregando...'
-              : 'Conectar WhatsApp'}
+              : reconnect
+                ? 'Reconectar WhatsApp'
+                : 'Conectar WhatsApp'}
       </Button>
       {error && <p className="text-sm text-red-500">{friendlyErrorMessage(error, "Não foi possível conectar o WhatsApp. Tente novamente. Se o problema continuar, entre em contato com o suporte.")}</p>}
     </div>

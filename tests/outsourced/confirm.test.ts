@@ -7,6 +7,7 @@ const m = vi.hoisted(() => ({
   sendTemplateMessage: vi.fn(),
   markEventConfirmed: vi.fn(),
   applyAppointmentRevenue: vi.fn(),
+  notifyOutsourcedIssue: vi.fn(),
 }))
 
 vi.mock('@/lib/supabase/server', () => ({ createAdminClient: () => m.supabase.client }))
@@ -16,6 +17,7 @@ vi.mock('@/lib/whatsapp/send', () => ({
 }))
 vi.mock('@/lib/google/calendar', () => ({ markEventConfirmed: m.markEventConfirmed }))
 vi.mock('@/lib/revenue/cycle', () => ({ applyAppointmentRevenue: m.applyAppointmentRevenue }))
+vi.mock('@/lib/outsourced/notify', () => ({ notifyOutsourcedIssue: m.notifyOutsourcedIssue }))
 // Token guardado criptografado no banco — o prefixo "enc:" imita isso.
 vi.mock('@/lib/crypto', () => ({ decryptToken: (t: string) => t.replace(/^enc:/, '') }))
 
@@ -43,7 +45,7 @@ const APPT = {
   gcal_event_id: 'ev1',
 }
 const UNIT = { name: 'IAD Pituba', address: 'Rua das Flores, 10', city: 'Salvador', state: 'BA' }
-const BOT = { phone_number_id: 'pn-1', meta_token: 'enc:tok' }
+const BOT = { phone_number_id: 'pn-1', meta_token: 'enc:tok', waba_id: 'waba-1' }
 
 let supabase: SupabaseMock
 let consoleSpies: { error: ReturnType<typeof vi.spyOn>; warn: ReturnType<typeof vi.spyOn>; log: ReturnType<typeof vi.spyOn> }
@@ -54,6 +56,7 @@ function setup(overrides: SupabaseMockConfig = {}) {
     workspaces: { select: { data: { ...UNIT } } },
     bot_config: { select: { data: { ...BOT } } },
     conversations: { select: { data: { id: 'c1' } } },
+    whatsapp_templates: { select: { data: { status: 'approved' } } },
     // Última mensagem do paciente há 2h — janela de 24h aberta.
     messages: { select: { data: { sent_at: new Date(NOW.getTime() - 2 * 3600_000).toISOString() } }, insert: { data: null } },
     ...overrides,
@@ -73,6 +76,7 @@ describe('confirmOutsourcedAppointment', () => {
     m.sendTemplateMessage.mockReset().mockResolvedValue({ messages: [{ id: 'wamid.tpl' }] })
     m.markEventConfirmed.mockReset().mockResolvedValue(undefined)
     m.applyAppointmentRevenue.mockReset().mockResolvedValue(undefined)
+    m.notifyOutsourcedIssue.mockReset().mockResolvedValue(undefined)
     consoleSpies = {
       error: vi.spyOn(console, 'error').mockImplementation(() => {}),
       warn: vi.spyOn(console, 'warn').mockImplementation(() => {}),
@@ -174,6 +178,27 @@ describe('confirmOutsourcedAppointment', () => {
       role: 'assistant',
       content: expectedText(),
     })
+  })
+
+  it('fora da janela e consulta_confirmada não aprovado → equipe avisa o paciente, nada é enviado', async () => {
+    setup({
+      messages: { select: { data: { sent_at: new Date(NOW.getTime() - 25 * 3600_000).toISOString() } }, insert: { data: null } },
+      whatsapp_templates: { select: { data: { status: 'pending' } } },
+    })
+
+    const res = await confirmOutsourcedAppointment('ap1')
+
+    expect(res).toEqual({ ok: true, appointmentId: 'ap1' })
+    expect(m.sendTemplateMessage).not.toHaveBeenCalled()
+    expect(m.sendWhatsAppMessage).not.toHaveBeenCalled()
+    expect(m.notifyOutsourcedIssue).toHaveBeenCalledWith({
+      accountId: 'acc1',
+      workspaceId: 'w1',
+      appointmentId: 'ap1',
+      reason: 'confirmacao_paciente_manual',
+    })
+    // O paciente não recebeu nada: o histórico não finge que recebeu.
+    expect(supabase.callsTo('messages', 'insert')).toHaveLength(0)
   })
 
   it('sem mensagem do paciente → template', async () => {

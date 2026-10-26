@@ -12,6 +12,7 @@ export const UNIT: UnitContext = {
   contactInfo: null,
   handoffNumber: '+5511999998888',
   isOutsourced: false,
+  outsourcedConfigured: false,
   externalClinicPhone: null,
 }
 

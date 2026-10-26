@@ -69,6 +69,29 @@ describe('getAccountUnits — expediente presencial', () => {
     expect((await getAccountUnits('account-1'))[0].businessHours).toBeNull()
   })
 
+  it('unidade terceirizada só vale com solicitacao_agendamento aprovado na WABA', async () => {
+    const outsourced = { id: 'w1', name: 'IAD', is_outsourced: true, external_clinic_phone: '5571999990000' }
+    const unitsWith = async (status: string | null) => {
+      setup({
+        bot_config: { select: { data: { waba_id: 'waba-1' } } },
+        workspaces: { select: { data: [outsourced] } },
+        whatsapp_templates: { select: { data: status ? { status } : null } },
+      })
+      return (await getAccountUnits('account-1'))[0]
+    }
+
+    expect(await unitsWith('approved')).toMatchObject({ isOutsourced: true, outsourcedConfigured: true })
+    // Até aprovar: agenda no fluxo nativo, mas segue marcada como terceirizada.
+    expect(await unitsWith('pending')).toMatchObject({ isOutsourced: false, outsourcedConfigured: true })
+    expect(await unitsWith(null)).toMatchObject({ isOutsourced: false, outsourcedConfigured: true })
+  })
+
+  it('sem unidade terceirizada nem consulta o status de template', async () => {
+    const supabase = setup({ workspaces: { select: { data: [{ id: 'w1', name: 'Centro' }] } } })
+    await getAccountUnits('account-1')
+    expect(supabase.callsTo('whatsapp_templates')).toHaveLength(0)
+  })
+
   it('não consulta expediente quando não há unidades ativas', async () => {
     const supabase = setup({ workspaces: { select: { data: [] } } })
     expect(await getAccountUnits('account-1')).toEqual([])

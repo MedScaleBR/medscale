@@ -1,11 +1,12 @@
 import { TZDate } from '@date-fns/tz'
 import { format } from 'date-fns'
+import { CONSULTA_CONFIRMADA, SOLICITACAO_AGENDAMENTO, renderTemplate } from '@/lib/whatsapp/templates/registry'
 
 const TZ = 'America/Sao_Paulo'
 
-export const TEMPLATE_SOLICITACAO_AGENDAMENTO = 'solicitacao_agendamento'
-export const TEMPLATE_CONSULTA_CONFIRMADA = 'consulta_confirmada'
-export const TEMPLATE_LANGUAGE = 'pt_BR'
+// Texto dos templates: lib/whatsapp/templates/registry.ts.
+export const TEMPLATE_SOLICITACAO_AGENDAMENTO = SOLICITACAO_AGENDAMENTO.name
+export const TEMPLATE_CONSULTA_CONFIRMADA = CONSULTA_CONFIRMADA.name
 
 export interface SolicitacaoInput {
   scheduledAt: Date
@@ -49,8 +50,7 @@ export function buildSolicitacaoParams(i: SolicitacaoInput): string[] {
 
 /** Texto do template cadastrado na Meta, para registrar a mensagem enviada no histórico. */
 export function renderSolicitacaoText(params: string[]): string {
-  const [dia, hora, nome, convenio, nascimento, contato] = params
-  return `Olá, tudo bem?\n\nAgenda por favor o dia ${dia} às ${hora}:\n\nNome: ${nome}\nConvênio: ${convenio}\nData de Nascimento: ${nascimento}\nContato: ${contato}\n\nAguardamos a confirmação. Obrigado!`
+  return renderTemplate(SOLICITACAO_AGENDAMENTO, params)
 }
 
 export function buildConsultaConfirmadaParams(i: { patientName: string; scheduledAt: Date; unitName: string }): string[] {

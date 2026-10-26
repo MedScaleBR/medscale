@@ -40,6 +40,7 @@ drop table if exists
   public.handoff_logs,
   public.rate_limit_log,
   public.webhook_logs,
+  public.whatsapp_templates,
   public.google_tokens,
   public.bot_config,
   public.ad_campaigns,
@@ -70,6 +71,7 @@ drop type if exists public.transcription_status cascade;
 drop type if exists public.tiss_guide_status cascade;
 drop type if exists public.tiss_batch_status cascade;
 
+drop function if exists public.admin_account_wabas() cascade;
 drop function if exists public.is_medscale_admin() cascade;
 drop function if exists public.is_account_owner(uuid) cascade;
 drop function if exists public.is_account_admin(uuid) cascade;
@@ -275,7 +277,11 @@ create table public.account_tasks (
   position      double precision not null default 0,
   -- Origem da tarefa quando criada por "Virar tarefa": alerta de custo
   -- (source_ref = "kind:accountId:YYYY-MM") ou feedback (source_ref = id).
-  source_type   text check (source_type in ('cost_alert','feedback')),
+  -- template_alert: template do WhatsApp rejeitado/pausado/desativado/virou
+  -- marketing (source_ref = "waba:nome:idioma:status:YYYY-MM-DD"), criada
+  -- sozinha por lib/whatsapp/templates/alerts.ts.
+  source_type   text constraint account_tasks_source_type_check
+                  check (source_type in ('cost_alert','feedback','template_alert')),
   source_ref    text,
   created_by    uuid references auth.users(id) on delete set null,
   completed_at  timestamptz,
@@ -1006,6 +1012,29 @@ create table public.google_tokens (
   updated_at     timestamptz not null default now()
 );
 
+-- Templates do WhatsApp por WABA (ver lib/whatsapp/templates). O texto vive
+-- no registro do código; aqui fica só o estado na Meta. Chave é a WABA, não a
+-- account: números 'medscale' compartilham a WABA da MedScale.
+create table public.whatsapp_templates (
+  id                uuid primary key default gen_random_uuid(),
+  waba_id           text not null,
+  name              text not null,
+  language          text not null default 'pt_BR',
+  -- divergent: já existia na WABA com o mesmo nome e outro corpo (decisão manual).
+  -- no_permission: o token não tem whatsapp_business_management (reconectar).
+  status            text not null default 'missing' check (status in (
+                      'missing','pending','approved','rejected','paused',
+                      'disabled','divergent','no_permission','error')),
+  category          text,
+  meta_template_id  text,
+  rejected_reason   text,
+  last_error        text,
+  last_synced_at    timestamptz,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now(),
+  unique (waba_id, name, language)
+);
+
 -- Logs de webhooks Meta (debugging)
 create table public.webhook_logs (
   id           uuid default uuid_generate_v4() primary key,
@@ -1258,6 +1287,10 @@ create trigger trg_revenue_settings_updated_at
 
 create trigger trg_bot_config_updated_at
   before update on public.bot_config
+  for each row execute procedure public.handle_updated_at();
+
+create trigger trg_whatsapp_templates_updated_at
+  before update on public.whatsapp_templates
   for each row execute procedure public.handle_updated_at();
 
 create trigger trg_google_tokens_updated_at
@@ -1671,6 +1704,18 @@ returns boolean language sql security definer stable as $$
   )
 $$;
 
+-- Vínculo account → WABA para o /admin (status dos templates do WhatsApp). O
+-- admin MedScale não lê bot_config (tem o token da Meta): esta função devolve
+-- só os dois ids, e nada para quem não é admin MedScale.
+create or replace function public.admin_account_wabas()
+returns table (account_id uuid, waba_id text)
+language sql security definer stable set search_path = public as $$
+  select b.account_id, b.waba_id
+  from public.bot_config b
+  where b.waba_id is not null
+    and public.is_medscale_admin()
+$$;
+
 -- papel = owner do usuário atual num account. Distinto de is_account_admin
 -- (que também aceita 'admin') porque o painel financeiro e finance_entries
 -- são exclusivos do owner — dado pessoal, não estendido a sócios/secretárias
@@ -1863,6 +1908,7 @@ alter table public.revenue_settings       enable row level security;
 alter table public.ad_campaigns           enable row level security;
 alter table public.bot_config             enable row level security;
 alter table public.google_tokens          enable row level security;
+alter table public.whatsapp_templates enable row level security;
 alter table public.webhook_logs           enable row level security;
 alter table public.rate_limit_log         enable row level security;
 alter table public.handoff_logs           enable row level security;
@@ -2004,6 +2050,19 @@ create policy "ad_campaigns: workspace members" on public.ad_campaigns
 
 create policy "bot_config: account members" on public.bot_config
   for all using (account_id = any(public.my_account_ids()));
+
+-- Status de template: owner/admin das accounts que usam a WABA, e admin
+-- MedScale. Member não vê. Escrita só pelo service role.
+create policy "whatsapp_templates: account admins read" on public.whatsapp_templates
+  for select using (
+    public.is_medscale_admin()
+    or waba_id in (
+      select b.waba_id from public.bot_config b
+      where b.waba_id is not null
+        and b.account_id = any(public.my_account_ids())
+        and public.is_account_admin(b.account_id)
+    )
+  );
 
 create policy "google_tokens: account members" on public.google_tokens
   for all using (account_id = any(public.my_account_ids()));
@@ -2183,6 +2242,8 @@ grant execute on function public.finalize_tiss_batch(uuid, uuid, bigint, text, t
   to service_role;
 revoke execute on function public.mark_tiss_batch_sent(uuid) from public, anon;
 grant execute on function public.mark_tiss_batch_sent(uuid) to authenticated, service_role;
+revoke execute on function public.admin_account_wabas() from public, anon;
+grant execute on function public.admin_account_wabas() to authenticated, service_role;
 
 -- 'anon' propositalmente não recebe grants — nenhuma tabela deste app deve
 -- ser lida por usuários não autenticados.

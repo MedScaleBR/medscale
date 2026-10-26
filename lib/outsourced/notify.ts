@@ -12,6 +12,7 @@ export type OutsourcedIssueReason = Extract<
   | 'cancelamento_terceirizado'
   | 'clinica_externa_falha_envio'
   | 'clinica_externa_config'
+  | 'confirmacao_paciente_manual'
 >
 
 const PUSH_BODY: Record<OutsourcedIssueReason, string> = {
@@ -21,6 +22,7 @@ const PUSH_BODY: Record<OutsourcedIssueReason, string> = {
   cancelamento_terceirizado: 'paciente cancelou — avise a clínica parceira',
   clinica_externa_falha_envio: 'não foi possível enviar a solicitação à clínica parceira',
   clinica_externa_config: 'o mesmo WhatsApp de clínica parceira está em mais de uma unidade',
+  confirmacao_paciente_manual: 'consulta confirmada pela clínica parceira — avise o paciente manualmente',
 }
 
 export async function notifyOutsourcedIssue(input: {

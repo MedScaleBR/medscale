@@ -12,6 +12,8 @@ import { AccountDetailForm } from '@/components/admin/AccountDetailForm'
 import { MembersList, type MemberRow, type PendingInvite } from '@/components/admin/MembersList'
 import { AccountActivityTab, type NoteRow } from '@/components/admin/AccountActivityTab'
 import { AccountTasksTab, type TaskRow } from '@/components/admin/AccountTasksTab'
+import { AccountTemplatesCard } from '@/components/admin/account/AccountTemplatesCard'
+import { getAdminAccountTemplates } from '@/lib/whatsapp/templates/admin'
 import { AccountTabs } from '@/components/admin/account/AccountTabs'
 import { AccountSidebar, type SidebarTask } from '@/components/admin/account/AccountSidebar'
 import { PlanBadge, StatusBadge } from '@/components/admin/account/AccountBadges'
@@ -46,6 +48,7 @@ export default async function AdminAccountDetailPage({ params }: { params: Promi
     admins,
     { count: workspacesCount, error: workspacesError },
     { rows: costList, truncated: costTruncated, error: costError },
+    templates,
   ] = await Promise.all([
     supabase.auth.getUser(),
     supabase.from('accounts').select('*').eq('id', id).single(),
@@ -84,6 +87,7 @@ export default async function AdminAccountDetailPage({ params }: { params: Promi
           .range(from, to),
       { max: MAX_EVENTS },
     ),
+    getAdminAccountTemplates(supabase, id),
   ])
 
   if (membershipsError) console.error('Erro ao buscar memberships:', membershipsError.message)
@@ -229,6 +233,12 @@ export default async function AdminAccountDetailPage({ params }: { params: Promi
                 initialIsActive={account.is_active}
               />
               <MembersList accountId={id} initialMembers={members} initialInvites={pendingInvites} />
+              <AccountTemplatesCard
+                accountId={id}
+                wabaId={templates.wabaId}
+                sharedWaba={templates.sharedWaba}
+                rows={templates.rows}
+              />
             </>
           }
           activity={<AccountActivityTab accountId={id} initialNotes={notes} currentAdminName={currentAdminName} />}

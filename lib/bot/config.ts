@@ -1,5 +1,7 @@
 import { createAdminClient } from '@/lib/supabase/server'
 import { isOutsourcedWorkspace } from '@/lib/outsourced/config'
+import { isTemplateApproved } from '@/lib/whatsapp/templates/ensure'
+import { SOLICITACAO_AGENDAMENTO } from '@/lib/whatsapp/templates/registry'
 import type { NumberSource } from '@/types/database'
 
 // Configuração da Clara — uma por account, vale para todas as unidades.
@@ -43,7 +45,11 @@ export interface UnitContext {
   contactInfo: string | null
   handoffNumber: string | null
   // Agendamento terceirizado: a clínica parceira confirma o horário (ver lib/outsourced).
+  // Só vale com o template de solicitação aprovado; antes disso a unidade agenda no fluxo nativo.
   isOutsourced: boolean
+  // Toggle ligado e telefone preenchido, aprovado ou não — consultas pedidas à
+  // clínica parceira continuam dela (ex.: cancelamento avisa a equipe).
+  outsourcedConfigured: boolean
   externalClinicPhone: string | null
 }
 
@@ -109,6 +115,12 @@ export async function getAccountUnits(accountId: string): Promise<UnitContext[]>
     .order('day_of_week')
     .order('start_time')
 
+  // Sem o template de solicitação aprovado na WABA a Clara não tem como pedir
+  // o horário à clínica parceira: a unidade segue o fluxo nativo até aprovar.
+  const outsourcedEnabled = data.some((w) => isOutsourcedWorkspace(w))
+    ? await isTemplateApproved(accountId, SOLICITACAO_AGENDAMENTO.name, supabase)
+    : false
+
   const days = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado']
   const schedules = new Map<string, Map<number, Set<string>>>()
   for (const rule of rules ?? []) {
@@ -132,7 +144,8 @@ export async function getAccountUnits(accountId: string): Promise<UnitContext[]>
     directionsParking: w.directions_parking,
     contactInfo: w.contact_info,
     handoffNumber: w.handoff_number,
-    isOutsourced: isOutsourcedWorkspace(w),
+    isOutsourced: outsourcedEnabled && isOutsourcedWorkspace(w),
+    outsourcedConfigured: isOutsourcedWorkspace(w),
     externalClinicPhone: w.external_clinic_phone,
   }))
 }

@@ -4,6 +4,9 @@ import { ArrowLeft } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { resolveActiveSession } from '@/lib/session/server'
 import { BotConfigForm } from '@/components/configuracoes/bot/BotConfigForm'
+import { WhatsAppTemplatesStatus } from '@/components/configuracoes/bot/WhatsAppTemplatesStatus'
+import { isEmbeddedSignupConfigured } from '@/lib/meta/embedded-signup'
+import { getAccountTemplateStatuses } from '@/lib/whatsapp/templates/account-status'
 
 export default async function BotConfigPage() {
   const session = await resolveActiveSession()
@@ -36,12 +39,15 @@ export default async function BotConfigPage() {
     ])
 
   const workspaceIds = (workspaces ?? []).map((w) => w.id)
-  const { data: catalog } = await supabase
-    .from('procedure_catalog')
-    .select('name')
-    .in('workspace_id', workspaceIds)
-    .eq('is_active', true)
-    .order('name')
+  const [{ data: catalog }, templates] = await Promise.all([
+    supabase
+      .from('procedure_catalog')
+      .select('name')
+      .in('workspace_id', workspaceIds)
+      .eq('is_active', true)
+      .order('name'),
+    botConfig?.waba_id ? getAccountTemplateStatuses(supabase, session.accountId, botConfig.waba_id) : Promise.resolve([]),
+  ])
 
   return (
     <div className="space-y-6">
@@ -56,6 +62,18 @@ export default async function BotConfigPage() {
           transferência para humano. Serviços, convênios e unidades ficam nas páginas de cada um.
         </p>
       </div>
+
+      <WhatsAppTemplatesStatus
+        templates={templates}
+        ownNumber={botConfig?.number_source !== 'medscale'}
+        connect={{
+          isCoexistence: botConfig?.number_source === 'own' && !botConfig?.whatsapp_pin,
+          whatsappNumber: botConfig?.whatsapp_number ?? null,
+          isConfigured: isEmbeddedSignupConfigured(),
+          appId: process.env.NEXT_PUBLIC_META_APP_ID ?? '',
+          configId: process.env.META_ES_CONFIG_ID ?? '',
+        }}
+      />
 
       <BotConfigForm
         initialConfig={botConfig}

@@ -61,6 +61,17 @@ export type HandoffTriggerReason =
   | 'cancelamento_terceirizado'
   | 'clinica_externa_falha_envio'
   | 'clinica_externa_config'
+  | 'confirmacao_paciente_manual'
+export type WhatsAppTemplateStatus =
+  | 'missing'
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'paused'
+  | 'disabled'
+  | 'divergent'
+  | 'no_permission'
+  | 'error'
 export type ClinicConfirmationDirection = 'outbound' | 'inbound'
 export type ClinicConfirmationClassification = 'confirmacao' | 'negacao' | 'ambiguo'
 export type TranscriptionStatus =
@@ -78,7 +89,7 @@ export type TissGuideStatus = 'draft' | 'ready' | 'batched' | 'sent' | 'cancelle
 export type TissBatchStatus = 'generated' | 'sent' | 'error'
 export type AccountNoteType = 'note' | 'call' | 'email' | 'meeting'
 export type AccountTaskStatus = 'todo' | 'doing' | 'done'
-export type AccountTaskSourceType = 'cost_alert' | 'feedback'
+export type AccountTaskSourceType = 'cost_alert' | 'feedback' | 'template_alert'
 export type FeedbackStatus = 'new' | 'reviewed'
 export type FinanceEntryType = 'pf' | 'pj'
 
@@ -1221,6 +1232,28 @@ export interface Database {
           },
         ]
       }
+      whatsapp_templates: {
+        Row: {
+          id: string
+          waba_id: string
+          name: string
+          language: string
+          status: WhatsAppTemplateStatus
+          category: string | null
+          meta_template_id: string | null
+          rejected_reason: string | null
+          last_error: string | null
+          last_synced_at: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['whatsapp_templates']['Row']> & {
+          waba_id: string
+          name: string
+        }
+        Update: Partial<Database['public']['Tables']['whatsapp_templates']['Row']>
+        Relationships: []
+      }
       clinic_confirmations: {
         Row: {
           id: string
@@ -1642,6 +1675,7 @@ export interface Database {
       is_account_admin: { Args: { p_account_id: string }; Returns: boolean }
       is_account_owner: { Args: { p_account_id: string }; Returns: boolean }
       is_medscale_admin: { Args: Record<string, never>; Returns: boolean }
+      admin_account_wabas: { Args: Record<string, never>; Returns: { account_id: string; waba_id: string }[] }
       trigger_transcription_process: {
         Args: { p_transcription_id: string; p_app_url: string }
         Returns: void
