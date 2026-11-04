@@ -78,6 +78,24 @@ export function isMailerConfigured(): boolean {
   return Boolean(getTransporter() && process.env.SMTP_FROM)
 }
 
+export interface SendMailResult {
+  sent: boolean
+  /** Mensagem crua do erro. Pode conter e-mail do destinatário: não logar. */
+  error?: string
+  /** Código do Nodemailer (EAUTH, ECONNECTION, ETIMEDOUT...). Seguro para log. */
+  code?: string
+  /** Código de resposta do servidor SMTP (ex.: 554). Seguro para log. */
+  responseCode?: number
+}
+
+// Só aceita código no formato do Nodemailer, para nada pessoal vazar no log.
+function errorCodes(err: unknown): Pick<SendMailResult, 'code' | 'responseCode'> {
+  const e = (err ?? {}) as { code?: unknown; responseCode?: unknown }
+  const code = typeof e.code === 'string' && /^[A-Z0-9_]{1,32}$/.test(e.code) ? e.code : 'unknown'
+  const responseCode = typeof e.responseCode === 'number' && Number.isInteger(e.responseCode) ? e.responseCode : undefined
+  return responseCode === undefined ? { code } : { code, responseCode }
+}
+
 // Envio genérico (avisos internos). Nunca loga destinatário nem conteúdo.
 export async function sendMail(params: {
   to: string[]
@@ -85,14 +103,14 @@ export async function sendMail(params: {
   html: string
   text: string
   attachments?: MailAttachment[]
-}): Promise<{ sent: boolean; error?: string }> {
+}): Promise<SendMailResult> {
   const transporter = getTransporter()
   const from = process.env.SMTP_FROM
-  if (!transporter || !from) return { sent: false, error: 'not_configured' }
+  if (!transporter || !from) return { sent: false, error: 'not_configured', code: 'not_configured' }
   try {
     await transporter.sendMail({ from, ...params })
     return { sent: true }
   } catch (err) {
-    return { sent: false, error: String(err) }
+    return { sent: false, error: String(err), ...errorCodes(err) }
   }
 }

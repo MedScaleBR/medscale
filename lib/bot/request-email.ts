@@ -79,12 +79,13 @@ export async function sendExternalRequestEmail(input: {
 
     const result = await sendMail({ to: recipients, ...email, attachments })
     if (!result.sent) {
-      console.error(`[email] email_failed handoff_log_id=${logId}`)
+      const smtp = result.responseCode === undefined ? '' : ` smtp=${result.responseCode}`
+      console.error(`[email] email_failed handoff_log_id=${logId} reason=${result.code ?? 'unknown'}${smtp}`)
       return
     }
     if (log) await supabase.from('handoff_logs').update({ email_sent_at: new Date().toISOString() }).eq('id', log.id)
     console.log(`[email] email_sent handoff_log_id=${logId} recipients=${recipients.length} attachments=${attachments.length}`)
   } catch {
-    console.error(`[email] email_failed handoff_log_id=${logId}`)
+    console.error(`[email] email_failed handoff_log_id=${logId} reason=exception`)
   }
 }

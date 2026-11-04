@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 const sendHandoffPush = vi.hoisted(() => vi.fn(async () => undefined))
 const mailer = vi.hoisted(() => ({
   configured: true,
-  sendMail: vi.fn<(p: unknown) => Promise<{ sent: boolean; error?: string }>>(async () => ({ sent: true })),
+  sendMail: vi.fn<(p: unknown) => Promise<{ sent: boolean; error?: string; code?: string; responseCode?: number }>>(async () => ({ sent: true })),
 }))
 
 vi.mock('@/lib/supabase/server', async () => {
@@ -214,16 +214,16 @@ describe('Clara — convênio antes da unidade, carteirinha e e-mail', () => {
     }
   })
 
-  it('falha no e-mail não desfaz o handoff e loga só email_failed com o id', async () => {
+  it('falha no e-mail não desfaz o handoff e loga email_failed com o id e o código do erro', async () => {
     state.units = [{ ...UNIT, id: W1, name: 'Centro', botSettings: external(['full_name', 'insurance']) }]
     const s = setup({ emails: ['a@b.com'] })
-    mailer.sendMail.mockResolvedValueOnce({ sent: false, error: 'smtp down a@b.com' })
+    mailer.sendMail.mockResolvedValueOnce({ sent: false, error: 'smtp down a@b.com', code: 'EAUTH', responseCode: 554 })
     state.claudeResponses = [request(W1, UNIMED)]
 
     await processIncomingMessage(PARAMS)
 
     expect(s.callsTo('handoff_logs', 'insert')).toHaveLength(1)
-    expect(logs).toContainEqual('[email] email_failed handoff_log_id=log-1')
+    expect(logs).toContainEqual('[email] email_failed handoff_log_id=log-1 reason=EAUTH smtp=554')
     expect(logs.join('\n')).not.toContain('a@b.com')
     expect(s.callsTo('handoff_logs', 'update').some((c) => 'email_sent_at' in (c.payload as object))).toBe(false)
   })
