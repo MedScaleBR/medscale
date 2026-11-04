@@ -2,7 +2,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import { createSupabaseMock, type SupabaseMock } from '../helpers/supabase-mock'
 
-const g = vi.hoisted(() => ({ supabase: null as unknown as SupabaseMock, runSimulation: vi.fn() }))
+const g = vi.hoisted(() => ({
+  supabase: null as unknown as SupabaseMock,
+  runSimulation: vi.fn(),
+  sendSimulatorRequestEmail: vi.fn(),
+}))
 
 vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => g.supabase.client,
@@ -11,6 +15,10 @@ vi.mock('@/lib/supabase/server', () => ({
 vi.mock('@/lib/llm/simulate', async () => {
   const actual = await vi.importActual<typeof import('@/lib/llm/simulate')>('@/lib/llm/simulate')
   return { ...actual, runSimulation: g.runSimulation }
+})
+vi.mock('@/lib/bot/simulator-email', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/bot/simulator-email')>('@/lib/bot/simulator-email')
+  return { ...actual, sendSimulatorRequestEmail: g.sendSimulatorRequestEmail }
 })
 
 import { POST as SIMULATE } from '@/app/api/admin/clara/simulate/route'
@@ -72,13 +80,57 @@ describe('POST /api/admin/clara/simulate', () => {
     g.runSimulation.mockResolvedValue({ reply: 'Oi!' })
     const res = await SIMULATE(req('/api/admin/clara/simulate', 'POST', { account_id: ACCOUNT, message: 'oi' }))
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ reply: 'Oi!' })
+    expect(await res.json()).toEqual({ reply: 'Oi!', email: null })
     expect(g.runSimulation).toHaveBeenCalledWith(expect.objectContaining({ account_id: ACCOUNT, message: 'oi' }), { staffUserId: 'staff1' })
   })
 
   it('corpo inválido: 400', async () => {
     setup()
     expect((await SIMULATE(req('/api/admin/clara/simulate', 'POST', { message: 'oi' }))).status).toBe(400)
+  })
+
+  describe('e-mail de teste', () => {
+    const W1 = '22222222-2222-4222-8222-222222222222'
+    const summary = { full_name: 'Maria Teste' }
+    const plan = [{ kind: 'handoff', reason: 'external_scheduling', workspace_id: W1, unit_name: 'IAD Lauro', summary }]
+    const outcome = { status: 'sent', to: 'ana@medscale.com', unit_emails: 2 }
+
+    beforeEach(() => {
+      g.sendSimulatorRequestEmail.mockReset()
+      g.sendSimulatorRequestEmail.mockResolvedValue(outcome)
+    })
+
+    function setupWithEmail() {
+      const s = setup({ cost_events: { select: { data: null, count: 0 } } })
+      s.client.auth.getUser.mockResolvedValue({ data: { user: { id: 'staff1', email: 'ana@medscale.com' } }, error: null })
+      g.runSimulation.mockResolvedValue({ reply: 'Anotei!', plan })
+    }
+
+    it('toggle ligado e solicitação de agendamento: envia para o usuário logado', async () => {
+      setupWithEmail()
+      const res = await SIMULATE(req('/api/admin/clara/simulate', 'POST', { account_id: ACCOUNT, message: 'oi', send_email: true }))
+      expect(res.status).toBe(200)
+      expect((await res.json()).email).toEqual(outcome)
+      expect(g.sendSimulatorRequestEmail).toHaveBeenCalledWith({
+        to: 'ana@medscale.com',
+        request: { workspace_id: W1, unit_name: 'IAD Lauro', summary },
+      })
+    })
+
+    it('toggle desligado: não envia', async () => {
+      setupWithEmail()
+      const res = await SIMULATE(req('/api/admin/clara/simulate', 'POST', { account_id: ACCOUNT, message: 'oi' }))
+      expect((await res.json()).email).toBeNull()
+      expect(g.sendSimulatorRequestEmail).not.toHaveBeenCalled()
+    })
+
+    it('falha no envio não derruba a simulação', async () => {
+      setupWithEmail()
+      g.sendSimulatorRequestEmail.mockRejectedValue(new Error('smtp'))
+      const res = await SIMULATE(req('/api/admin/clara/simulate', 'POST', { account_id: ACCOUNT, message: 'oi', send_email: true }))
+      expect(res.status).toBe(200)
+      expect((await res.json())).toMatchObject({ reply: 'Anotei!', email: { status: 'failed', to: 'ana@medscale.com' } })
+    })
   })
 })
 

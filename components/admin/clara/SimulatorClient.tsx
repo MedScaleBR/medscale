@@ -12,7 +12,28 @@ import { WorkspaceBotSettingsForm, type BotSettingsValue } from '@/components/ad
 import { createPreset, saveWorkspaceBotSettings } from '@/components/admin/clara-api'
 import { formatSimulationTranscript } from '@/lib/bot/simulator-format'
 import type { BotPreset } from '@/lib/bot/presets'
-import type { SimulatedPatient, SimulationResult } from '@/lib/llm/simulate'
+import type { SimulatedPatient, SimulationResult as BaseSimulationResult } from '@/lib/llm/simulate'
+import type { SimulatorEmailOutcome } from '@/lib/bot/simulator-email'
+
+/** Resposta da rota: a simulação + o e-mail de teste, quando o toggle está ligado. */
+type SimulationResult = BaseSimulationResult & { email?: SimulatorEmailOutcome | null }
+
+function emailOutcomeText(e: SimulatorEmailOutcome): string {
+  const prod =
+    e.unit_emails > 0
+      ? `Em produção iria para ${e.unit_emails === 1 ? 'o e-mail' : `os ${e.unit_emails} e-mails`} da unidade.`
+      : 'Em produção nenhum e-mail sairia: a unidade não tem e-mails cadastrados.'
+  switch (e.status) {
+    case 'sent':
+      return `E-mail de teste enviado para ${e.to}. ${prod}`
+    case 'not_configured':
+      return `E-mail não enviado: o envio de e-mails (SMTP) não está configurado. ${prod}`
+    case 'no_recipient':
+      return `E-mail não enviado: seu usuário não tem e-mail. ${prod}`
+    default:
+      return `Falha ao enviar o e-mail de teste para ${e.to}. Confira o SMTP. ${prod}`
+  }
+}
 
 export interface SimUnit {
   id: string
@@ -127,6 +148,17 @@ function InsidePanel({ result }: { result: SimulationResult | null }) {
         </ul>
       )}
 
+      {result.email && (
+        <p
+          className={cn(
+            'rounded-lg p-3 text-xs',
+            result.email.status === 'sent' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'
+          )}
+        >
+          {emailOutcomeText(result.email)}
+        </p>
+      )}
+
       <section>
         <h4 className="mb-2 font-medium text-gray-900">Plano de efeitos</h4>
         {result.plan_text.length === 0 ? (
@@ -212,6 +244,7 @@ export function SimulatorClient({ accounts, presets: initialPresets }: { account
   const [selected, setSelected] = useState<number | null>(null)
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
+  const [sendEmail, setSendEmail] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const nextId = useRef(1)
 
@@ -283,6 +316,7 @@ export function SimulatorClient({ accounts, presets: initialPresets }: { account
           conversation_unit_id: conversationUnitId,
           history,
           message: text,
+          send_email: sendEmail,
         }),
       })
       const data = await res.json().catch(() => ({}))
@@ -449,6 +483,10 @@ export function SimulatorClient({ accounts, presets: initialPresets }: { account
                 </Button>
               </div>
             </div>
+            <label className="flex items-center gap-2 border-b border-[var(--navy-06)] bg-white px-4 py-2 text-xs text-gray-600">
+              <input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+              Enviar e-mail de teste para mim quando a Clara fizer uma solicitação de agendamento
+            </label>
             <div className="flex-1 space-y-2 overflow-y-auto p-4">
               {turns.length === 0 && <p className="text-center text-sm text-gray-400">Escreva como se fosse o paciente.</p>}
               {turns.map((t) => (
