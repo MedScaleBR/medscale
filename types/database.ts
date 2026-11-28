@@ -4,6 +4,10 @@
 
 export type AccountPlan = 'essencial' | 'avancado' | 'premium'
 export type MembershipRole = 'owner' | 'admin' | 'member'
+export type SalesStage = 'novo' | 'em_conversa' | 'demo_marcada' | 'fechou' | 'perdido'
+export type SalesMessageDirection = 'in' | 'out'
+export type SalesMessageType = 'text' | 'image' | 'audio' | 'video' | 'document' | 'template' | 'outro'
+export type SalesMessageStatus = 'recebida' | 'enviando' | 'enviada' | 'entregue' | 'lida' | 'falhou'
 export type MembershipStatus = 'pending' | 'active' | 'suspended'
 export type AppointmentType = 'consulta' | 'retorno' | 'avaliacao' | 'procedimento' | 'outro'
 export type AppointmentSource = 'bot' | 'manual' | 'importado'
@@ -1922,9 +1926,119 @@ export interface Database {
           },
         ]
       }
+      sales_whatsapp_connection: {
+        Row: {
+          singleton: boolean
+          waba_id: string
+          phone_number_id: string
+          display_phone_number: string | null
+          verified_name: string | null
+          meta_token: string
+          whatsapp_pin: string | null
+          templates_seeded_at: string | null
+          connected_at: string
+          connected_by: string | null
+        }
+        Insert: Partial<Database['public']['Tables']['sales_whatsapp_connection']['Row']> & {
+          waba_id: string
+          phone_number_id: string
+          meta_token: string
+        }
+        Update: Partial<Database['public']['Tables']['sales_whatsapp_connection']['Row']>
+        Relationships: []
+      }
+      sales_leads: {
+        Row: {
+          id: string
+          phone: string
+          profile_name: string | null
+          display_name: string | null
+          stage: SalesStage
+          notes: string | null
+          last_message_at: string | null
+          last_inbound_at: string | null
+          last_message_preview: string | null
+          unread_count: number
+          created_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['sales_leads']['Row']> & { phone: string }
+        Update: Partial<Database['public']['Tables']['sales_leads']['Row']>
+        Relationships: []
+      }
+      sales_messages: {
+        Row: {
+          id: string
+          lead_id: string
+          direction: SalesMessageDirection
+          type: SalesMessageType
+          body: string | null
+          media_path: string | null
+          media_mime: string | null
+          media_filename: string | null
+          template_name: string | null
+          template_language: string | null
+          template_variables: string[] | null
+          whatsapp_id: string | null
+          status: SalesMessageStatus
+          error: string | null
+          sent_by: string | null
+          created_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['sales_messages']['Row']> & {
+          lead_id: string
+          direction: SalesMessageDirection
+          type: SalesMessageType
+        }
+        Update: Partial<Database['public']['Tables']['sales_messages']['Row']>
+        Relationships: [
+          {
+            foreignKeyName: 'sales_messages_lead_id_fkey'
+            columns: ['lead_id']
+            referencedRelation: 'sales_leads'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      sales_push_subscriptions: {
+        Row: {
+          id: string
+          user_id: string
+          endpoint: string
+          p256dh: string
+          auth: string
+          user_agent: string | null
+          created_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['sales_push_subscriptions']['Row']> & {
+          user_id: string
+          endpoint: string
+          p256dh: string
+          auth: string
+        }
+        Update: Partial<Database['public']['Tables']['sales_push_subscriptions']['Row']>
+        Relationships: []
+      }
     }
     Views: Record<string, never>
     Functions: {
+      sales_record_inbound: {
+        Args: {
+          p_phone: string
+          p_profile_name: string | null
+          p_whatsapp_id: string
+          p_type: SalesMessageType
+          p_body: string | null
+          p_media_mime: string | null
+          p_media_filename: string | null
+          p_preview: string
+          p_at: string
+        }
+        Returns: { message_id: string; lead_id: string }[]
+      }
+      sales_apply_status: {
+        Args: { p_whatsapp_id: string; p_status: SalesMessageStatus; p_error: string | null }
+        Returns: undefined
+      }
       my_account_ids: { Args: Record<string, never>; Returns: string[] }
       my_workspace_ids: { Args: Record<string, never>; Returns: string[] }
       is_account_admin: { Args: { p_account_id: string }; Returns: boolean }

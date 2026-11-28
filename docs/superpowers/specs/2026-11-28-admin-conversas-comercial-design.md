@@ -314,3 +314,11 @@ Cria o lead em `novo`, ou reaproveita um lead que já exista com aquele telefone
    notificações.
 5. Teste real: mensagem de um celular para o número, resposta pelo painel,
    template para um número novo.
+
+## Ajustes do plano (2026-11-28)
+
+1. Push: tabela própria `sales_push_subscriptions` (user_id, endpoint único) e rota `/api/admin/sales/push`, porque `push_subscriptions` exige workspace_id e a rota atual exige sessão de workspace; isola o push comercial do das clínicas.
+2. Upload de mídia: o navegador sobe o arquivo direto no bucket por URL assinada de upload (limite ~4,5 MB de corpo das funções Vercel); a rota de envio recebe só o caminho.
+3. Contador do menu: conta leads com `unread_count > 0` ("conversas não lidas").
+4. Retry de template: `sales_messages` ganha `template_language` e `template_variables jsonb`.
+5. Gravação atômica: entrada e status passam por funções SQL (`sales_record_inbound`, `sales_apply_status`).
