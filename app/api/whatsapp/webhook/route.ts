@@ -15,6 +15,8 @@ import { notifyOutsourcedIssue } from '@/lib/outsourced/notify'
 import { parseIncomingMedia, receiveInsuranceCard } from '@/lib/bot/insurance-card'
 import { receiveVoiceMessage, voiceTranscriptMessage, VOICE_TOO_LONG_REPLY } from '@/lib/bot/voice-message'
 import { parseProfileName } from '@/lib/whatsapp/profile-name'
+import { getSalesPhoneNumberId } from '@/lib/sales/connection'
+import { handleSalesWebhook } from '@/lib/sales/webhook'
 import type { ClinicSenderMatch } from '@/lib/outsourced/config'
 
 // Valida a assinatura HMAC enviada pela Meta para garantir que o payload
@@ -53,10 +55,15 @@ export async function POST(req: NextRequest) {
   // para o agente financeiro) — não adianta procurar bot_config pra ele.
   const isFinanceNumber = Boolean(phoneNumberId && phoneNumberId === process.env.FINANCE_PHONE_NUMBER_ID)
 
+  // Número comercial da MedScale (leads, /admin/conversas). Não é de nenhuma
+  // account e nunca passa pela Clara: o desvio acontece logo após a assinatura.
+  const salesPhoneNumberId = phoneNumberId ? await getSalesPhoneNumberId() : null
+  const isSalesNumber = Boolean(salesPhoneNumberId && phoneNumberId === salesPhoneNumberId)
+
   // Encontrar a account pelo phone_number_id (a conexão WhatsApp da Clara vive
   // em bot_config, uma por account).
   const { data: botConn } =
-    phoneNumberId && !isFinanceNumber
+    phoneNumberId && !isFinanceNumber && !isSalesNumber
       ? await supabase
           .from('bot_config')
           .select('account_id, phone_number_id, meta_token')
@@ -85,6 +92,11 @@ export async function POST(req: NextRequest) {
       hasSignatureHeader: Boolean(signature),
     })
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
+  }
+
+  if (isSalesNumber) {
+    after(() => handleSalesWebhook(value ?? {}))
+    return NextResponse.json({ status: 'ok' })
   }
 
   // Coexistência: a secretária respondeu o paciente pelo app do WhatsApp

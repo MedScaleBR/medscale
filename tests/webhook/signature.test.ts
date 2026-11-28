@@ -52,6 +52,8 @@ vi.mock('@/lib/bot/voice-message', async (importOriginal) => {
   return { ...actual, receiveVoiceMessage: (p: unknown) => g.receiveVoiceMessage(p) }
 })
 
+vi.mock('@/lib/sales/connection', () => ({ getSalesPhoneNumberId: async () => 'pn-vendas' }))
+
 import { POST, GET } from '@/app/api/whatsapp/webhook/route'
 
 const GLOBAL_SECRET = 'global-app-secret'

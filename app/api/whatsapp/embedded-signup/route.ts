@@ -14,6 +14,7 @@ import {
   generatePin,
   isEmbeddedSignupConfigured,
 } from '@/lib/meta/embedded-signup'
+import { getSalesPhoneNumberId } from '@/lib/sales/connection'
 import { ensureWhatsAppTemplates } from '@/lib/meta/whatsapp-templates'
 
 // Única porta de entrada para conectar o WhatsApp da Clara. Nada é gravado
@@ -56,6 +57,11 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     Sentry.captureException(err, { tags: { area: 'meta', flow: 'embedded_signup' } })
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Falha ao conectar com a Meta.' }, { status: 400 })
+  }
+
+  // O número comercial da MedScale nunca pode virar número da Clara.
+  if (phone_number_id === (await getSalesPhoneNumberId())) {
+    return NextResponse.json({ error: 'Este número já é usado pela MedScale e não pode ser conectado à Clara.' }, { status: 409 })
   }
 
   const supabase = await createClient()
