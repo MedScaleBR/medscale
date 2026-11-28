@@ -109,6 +109,17 @@ describe('POST connect', () => {
     expect(g.supabase.callsTo('sales_whatsapp_connection', 'upsert')).toHaveLength(0)
   })
 
+  it('recusa o número financeiro da MedScale, sem chamar a Meta', async () => {
+    vi.stubEnv('FINANCE_PHONE_NUMBER_ID', 'pn-1')
+    try {
+      expect((await POST(req())).status).toBe(409)
+      expect(g.steps).toEqual([])
+      expect(g.supabase.callsTo('sales_whatsapp_connection', 'upsert')).toHaveLength(0)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('reconexão com outra WABA desinscreve a antiga e ainda grava', async () => {
     g.existing = { wabaId: 'old-waba', phoneNumberId: 'old', token: 'old-tok' }
     expect((await POST(req())).status).toBe(200)

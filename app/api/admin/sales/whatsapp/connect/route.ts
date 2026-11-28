@@ -32,6 +32,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'code, waba_id e phone_number_id são obrigatórios' }, { status: 400 })
   }
 
+  // O número financeiro da MedScale tem webhook próprio: nunca vira comercial.
+  if (process.env.FINANCE_PHONE_NUMBER_ID && phone_number_id === process.env.FINANCE_PHONE_NUMBER_ID) {
+    return NextResponse.json({ error: 'Este é o número financeiro da MedScale e não pode virar o número comercial.' }, { status: 409 })
+  }
+
   const admin = createAdminClient()
   const { data: clinic } = await admin.from('bot_config').select('account_id').eq('phone_number_id', phone_number_id).maybeSingle()
   if (clinic) {
