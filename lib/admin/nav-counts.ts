@@ -5,6 +5,7 @@ import { OPEN_TASK_STATUSES, saoPauloDate } from '@/lib/admin/queue'
 export interface AdminNavCounts {
   overdueTasks: number
   unreadFeedback: number
+  unreadConversations: number
 }
 
 // Contadores da topbar do /admin. Roda em todo request do layout, então só
@@ -16,17 +17,19 @@ export async function getNavCounts(
 ): Promise<AdminNavCounts> {
   const today = saoPauloDate(now)
 
-  const [tasksRes, feedbackRes] = await Promise.all([
+  const [tasksRes, feedbackRes, salesRes] = await Promise.all([
     supabase
       .from('account_tasks')
       .select('id', { count: 'exact', head: true })
       .in('status', OPEN_TASK_STATUSES)
       .lt('due_date', today),
     supabase.from('feedback').select('id', { count: 'exact', head: true }).eq('status', 'new'),
+    supabase.from('sales_leads').select('id', { count: 'exact', head: true }).gt('unread_count', 0),
   ])
 
   return {
     overdueTasks: tasksRes.count ?? 0,
     unreadFeedback: feedbackRes.count ?? 0,
+    unreadConversations: salesRes.count ?? 0,
   }
 }

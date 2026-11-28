@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   ListChecks,
   MessageSquareText,
+  MessagesSquare,
   type LucideIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
@@ -26,6 +27,7 @@ const ITEMS: AdminNavItem[] = [
   { label: 'Dashboard', href: '/admin', icon: LayoutDashboard, exact: true },
   { label: 'Accounts', href: '/admin/accounts', icon: Building2 },
   { label: 'Tarefas', href: '/admin/tasks', icon: ListChecks },
+  { label: 'Conversas', href: '/admin/conversas', icon: MessagesSquare },
   { label: 'Clara', href: '/admin/clara', icon: Bot },
   { label: 'Custos', href: '/admin/costs', icon: Coins },
   { label: 'Feedback', href: '/admin/feedback', icon: MessageSquareText },
@@ -59,6 +61,9 @@ function countLabel(item: AdminNavItem, counts: AdminNavCounts): string | null {
   if (item.href === '/admin/feedback' && counts.unreadFeedback > 0) {
     return `${counts.unreadFeedback} ${counts.unreadFeedback === 1 ? 'feedback não lido' : 'feedbacks não lidos'}`
   }
+  if (item.href === '/admin/conversas' && counts.unreadConversations > 0) {
+    return `${counts.unreadConversations} ${counts.unreadConversations === 1 ? 'conversa não lida' : 'conversas não lidas'}`
+  }
   return null
 }
 
@@ -89,6 +94,7 @@ export function AdminNav({ counts }: { counts: AdminNavCounts }) {
             <span className="hidden lg:inline">{item.label}</span>
             {item.href === '/admin/tasks' && <CountPill count={counts.overdueTasks} tone="overdue" />}
             {item.href === '/admin/feedback' && <CountPill count={counts.unreadFeedback} tone="info" />}
+            {item.href === '/admin/conversas' && <CountPill count={counts.unreadConversations} tone="overdue" />}
           </Link>
         )
       })}
