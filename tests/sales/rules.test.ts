@@ -8,6 +8,7 @@ import {
   messagePreview,
   normalizeLeadPhone,
   leadPhoneVariants,
+  mergeById,
   leadDisplayName,
   matchesLeadSearch,
 } from '@/lib/sales/rules'
@@ -93,5 +94,23 @@ describe('telefone e nome', () => {
     expect(matchesLeadSearch(lead, '(71) 9 9999-0000')).toBe(true)
     expect(matchesLeadSearch(lead, 'joão')).toBe(false)
     expect(matchesLeadSearch(lead, '')).toBe(true)
+  })
+})
+
+describe('mergeById', () => {
+  it('a versão recarregada vence, mantém as que só existem na tela e ordena por created_at', () => {
+    const tela = [
+      { id: 'a', created_at: '2026-11-28T10:00:00Z', status: 'enviando' },
+      { id: 'c', created_at: '2026-11-28T12:00:00Z', status: 'enviada' },
+    ]
+    const banco = [
+      { id: 'a', created_at: '2026-11-28T10:00:00Z', status: 'lida' },
+      { id: 'b', created_at: '2026-11-28T11:00:00Z', status: 'recebida' },
+    ]
+    expect(mergeById(tela, banco)).toEqual([
+      { id: 'a', created_at: '2026-11-28T10:00:00Z', status: 'lida' },
+      { id: 'b', created_at: '2026-11-28T11:00:00Z', status: 'recebida' },
+      { id: 'c', created_at: '2026-11-28T12:00:00Z', status: 'enviada' },
+    ])
   })
 })

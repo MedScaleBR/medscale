@@ -39,8 +39,27 @@ export function SalesInbox({
 
   const handleTokenExpired = useCallback(() => setTokenExpired(true), [])
 
+  // O iOS suspende o app em segundo plano e o realtime perde eventos nesse
+  // intervalo. Ao voltar para a tela ou ao reassinar o canal, recarrega a lista
+  // com a mesma consulta da página.
   useEffect(() => {
     const supabase = createClient()
+    let alive = true
+    const reload = () => {
+      supabase
+        .from('sales_leads')
+        .select('*')
+        .order('last_message_at', { ascending: false, nullsFirst: false })
+        .limit(500)
+        .then(({ data, error }) => {
+          if (alive && !error && data) setLeads(data)
+        })
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') reload()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
     const channel = supabase
       .channel(`sales-leads-${crypto.randomUUID()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sales_leads' }, (payload) => {
@@ -50,8 +69,12 @@ export function SalesInbox({
           upsertLead(payload.new as Lead)
         }
       })
-      .subscribe()
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') reload()
+      })
     return () => {
+      alive = false
+      document.removeEventListener('visibilitychange', onVisibility)
       supabase.removeChannel(channel)
     }
   }, [upsertLead])

@@ -146,6 +146,16 @@ export function leadPhoneVariants(phone: string): string[] {
   return [`55${m[1]}9${m[2]}`, `55${m[1]}${m[2]}`]
 }
 
+/**
+ * Junta mensagens recarregadas com as que já estão na tela: a versão nova
+ * vence por id e a ordem segue created_at.
+ */
+export function mergeById<T extends { id: string; created_at: string }>(current: T[], incoming: T[]): T[] {
+  const byId = new Map(current.map((m) => [m.id, m]))
+  for (const m of incoming) byId.set(m.id, m)
+  return [...byId.values()].sort((a, b) => a.created_at.localeCompare(b.created_at))
+}
+
 type LeadName = { display_name: string | null; profile_name: string | null; phone: string }
 
 export function leadDisplayName(lead: LeadName): string {

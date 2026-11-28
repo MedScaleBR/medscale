@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, PanelRight, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
-import { leadDisplayName } from '@/lib/sales/rules'
+import { leadDisplayName, mergeById } from '@/lib/sales/rules'
 import type { Lead, Message } from './types'
 import { MessageBubble } from './MessageBubble'
 import { Composer } from './Composer'
@@ -28,18 +28,29 @@ export function LeadConversation({
   useEffect(() => {
     const supabase = createClient()
     let alive = true
-    supabase
-      .from('sales_messages')
-      .select('*')
-      .eq('lead_id', lead.id)
-      .order('created_at', { ascending: true })
-      .limit(500)
-      .then(({ data }) => {
-        if (!alive) return
-        setMessages(data ?? [])
-        setLoading(false)
-      })
+    // Carga inicial e recarga ao voltar para a tela / reassinar o canal (o
+    // realtime perde eventos com o app suspenso). Junta por id com o que já
+    // está na tela.
+    const load = () => {
+      supabase
+        .from('sales_messages')
+        .select('*')
+        .eq('lead_id', lead.id)
+        .order('created_at', { ascending: true })
+        .limit(500)
+        .then(({ data, error }) => {
+          if (!alive) return
+          if (!error && data) setMessages((prev) => mergeById(prev, data))
+          setLoading(false)
+        })
+    }
+    load()
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') load()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
 
+    let subscribedOnce = false
     const channel = supabase
       .channel(`sales-messages-${lead.id}-${crypto.randomUUID()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sales_messages', filter: `lead_id=eq.${lead.id}` }, (payload) => {
@@ -54,9 +65,15 @@ export function LeadConversation({
           return next
         })
       })
-      .subscribe()
+      .subscribe((status) => {
+        // A primeira assinatura coincide com a carga inicial; as seguintes são
+        // reconexões e recarregam o que pode ter se perdido.
+        if (status === 'SUBSCRIBED' && subscribedOnce) load()
+        if (status === 'SUBSCRIBED') subscribedOnce = true
+      })
     return () => {
       alive = false
+      document.removeEventListener('visibilitychange', onVisibility)
       supabase.removeChannel(channel)
     }
   }, [lead.id])
