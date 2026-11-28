@@ -30,6 +30,10 @@ beforeEach(() => {
 })
 
 describe('parseSalesInbound', () => {
+  it('interactive sem título cai em [mensagem]', () => {
+    expect(parseSalesInbound({ type: 'interactive', interactive: {} })).toMatchObject({ type: 'text', body: '[mensagem]' })
+  })
+
   it('texto, mídia, botão e tipos sem suporte', () => {
     expect(parseSalesInbound({ type: 'text', text: { body: 'oi' } })).toMatchObject({ type: 'text', body: 'oi', mediaId: null })
     expect(parseSalesInbound({ type: 'audio', audio: { id: 'a1', mime_type: 'audio/ogg; codecs=opus' } })).toMatchObject({ type: 'audio', mediaId: 'a1', mime: 'audio/ogg' })
@@ -97,6 +101,20 @@ describe('handleSalesWebhook', () => {
     })
     expect(g.supabase.rpc).toHaveBeenCalledWith('sales_apply_status', { p_whatsapp_id: 'wamid.9', p_status: 'lida', p_error: null })
     expect(g.supabase.rpc).toHaveBeenCalledWith('sales_apply_status', { p_whatsapp_id: 'wamid.8', p_status: 'falhou', p_error: 'janela fechada' })
+  })
+
+  it('falha na mídia ainda avisa por push e marca indisponível', async () => {
+    g.download.mockRejectedValue(new Error('boom'))
+    await handleSalesWebhook({ contacts, messages: [{ id: 'wamid.4', from: '5571999990000', type: 'audio', audio: { id: 'a1', mime_type: 'audio/ogg' } }] })
+    expect(g.push).toHaveBeenCalledTimes(1)
+    const upd = g.supabase.callsTo('sales_messages', 'update')[0]
+    expect(upd.payload).toEqual({ error: 'mídia indisponível' })
+  })
+
+  it('avisa por push antes de baixar a mídia', async () => {
+    g.download.mockResolvedValue({ ok: false, reason: 'download_failed' })
+    await handleSalesWebhook({ contacts, messages: [{ id: 'wamid.5', from: '5571999990000', type: 'image', image: { id: 'i1', mime_type: 'image/jpeg' } }] })
+    expect(g.push.mock.invocationCallOrder[0]).toBeLessThan(g.download.mock.invocationCallOrder[0])
   })
 
   it('ignora mensagem de grupo', async () => {

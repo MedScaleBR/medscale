@@ -44,7 +44,7 @@ export function parseSalesInbound(message: Msg): {
   }
   if (t === 'interactive') {
     const i = message.interactive as { button_reply?: { title?: string }; list_reply?: { title?: string } } | undefined
-    return { type: 'text', body: i?.button_reply?.title ?? i?.list_reply?.title ?? '', mediaId: null, mime: null, filename: null }
+    return { type: 'text', body: i?.button_reply?.title ?? i?.list_reply?.title ?? '[mensagem]', mediaId: null, mime: null, filename: null }
   }
   const mediaType = MEDIA_TYPES[t]
   if (mediaType) {
@@ -76,6 +76,11 @@ function metaTimestamp(ts: unknown): string {
   return Number.isFinite(n) && n > 0 ? new Date(n * 1000).toISOString() : new Date().toISOString()
 }
 
+async function markMediaUnavailable(messageId: string): Promise<void> {
+  const { error } = await createAdminClient().from('sales_messages').update({ error: 'mídia indisponível' }).eq('id', messageId)
+  if (error) throw new Error(`sales_messages update: ${error.message}`)
+}
+
 async function storeInboundMedia(leadId: string, messageId: string, mediaId: string): Promise<void> {
   const supabase = createAdminClient()
   const conn = await getSalesConnection()
@@ -83,7 +88,7 @@ async function storeInboundMedia(leadId: string, messageId: string, mediaId: str
     ? await downloadWhatsAppMedia(mediaId, conn.token, fetch, { normalizeMime: normalizeInboundMime, maxBytes: INBOUND_MAX_BYTES })
     : ({ ok: false } as const)
   if (!result.ok) {
-    await supabase.from('sales_messages').update({ error: 'mídia indisponível' }).eq('id', messageId)
+    await markMediaUnavailable(messageId)
     return
   }
   const path = `${leadId}/${messageId}.${extensionForMime(result.mime)}`
@@ -91,10 +96,21 @@ async function storeInboundMedia(leadId: string, messageId: string, mediaId: str
     .from(SALES_MEDIA_BUCKET)
     .upload(path, result.bytes, { contentType: result.mime, upsert: true })
   if (error) {
-    await supabase.from('sales_messages').update({ error: 'mídia indisponível' }).eq('id', messageId)
+    await markMediaUnavailable(messageId)
     return
   }
-  await supabase.from('sales_messages').update({ media_path: path, media_mime: result.mime }).eq('id', messageId)
+  const { error: updError } = await supabase.from('sales_messages').update({ media_path: path, media_mime: result.mime }).eq('id', messageId)
+  if (updError) throw new Error(`sales_messages update: ${updError.message}`)
+}
+
+// Mídia isolada: falha aqui nunca derruba o aviso nem some em silêncio.
+async function storeInboundMediaSafe(leadId: string, messageId: string, mediaId: string): Promise<void> {
+  try {
+    await storeInboundMedia(leadId, messageId, mediaId)
+  } catch (err) {
+    Sentry.captureException(err, { tags: { area: 'sales', flow: 'media' } })
+    await markMediaUnavailable(messageId).catch((e) => Sentry.captureException(e, { tags: { area: 'sales', flow: 'media' } }))
+  }
 }
 
 async function handleMessage(message: Msg, contacts: unknown): Promise<void> {
@@ -122,8 +138,6 @@ async function handleMessage(message: Msg, contacts: unknown): Promise<void> {
   const row = (data as { message_id: string; lead_id: string }[] | null)?.[0]
   if (!row) return // reenvio da Meta: já gravado
 
-  if (parsed.mediaId) await storeInboundMedia(row.lead_id, row.message_id, parsed.mediaId)
-
   const { data: lead } = await supabase
     .from('sales_leads')
     .select('display_name, profile_name, phone')
@@ -134,6 +148,9 @@ async function handleMessage(message: Msg, contacts: unknown): Promise<void> {
     body: preview,
     url: `/admin/conversas?lead=${row.lead_id}`,
   })
+
+  // Aviso primeiro: o download pode demorar ou falhar sem atrasar/perder o push.
+  if (parsed.mediaId) await storeInboundMediaSafe(row.lead_id, row.message_id, parsed.mediaId)
 }
 
 async function handleStatus(s: Record<string, unknown>): Promise<void> {
@@ -141,11 +158,12 @@ async function handleStatus(s: Record<string, unknown>): Promise<void> {
   if (!status || !s.id) return
   const errors = s.errors as { title?: string; message?: string; error_data?: { details?: string } }[] | undefined
   const e = errors?.[0]
-  await createAdminClient().rpc('sales_apply_status', {
+  const { error } = await createAdminClient().rpc('sales_apply_status', {
     p_whatsapp_id: String(s.id),
     p_status: status,
     p_error: status === 'falhou' ? (e?.error_data?.details ?? e?.message ?? e?.title ?? 'Falha no envio') : null,
   })
+  if (error) throw new Error(`sales_apply_status: ${error.message}`)
 }
 
 export async function handleSalesWebhook(value: Record<string, unknown>): Promise<void> {
