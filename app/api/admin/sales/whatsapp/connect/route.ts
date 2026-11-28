@@ -51,6 +51,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Falha ao conectar com a Meta.' }, { status: 400 })
   }
 
+  // Reconexão com outra WABA: desinscreve o app da antiga (best-effort), pois o token dela seria perdido.
+  const previous = await getSalesConnection().catch(() => null)
+  if (previous && previous.wabaId !== waba_id) {
+    await unsubscribeAppFromWaba(previous.wabaId, previous.token).catch((err) =>
+      Sentry.captureException(err, { tags: { area: 'sales', flow: 'connect' } })
+    )
+  }
+
   const { error } = await admin.from('sales_whatsapp_connection').upsert(
     {
       singleton: true,
@@ -69,14 +77,30 @@ export async function POST(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   invalidateSalesConnectionCache()
 
-  const templates = await ensureWhatsAppTemplates(waba_id, token, SALES_TEMPLATES)
-  if (templates.failed.length === 0) {
-    await admin.from('sales_whatsapp_connection').update({ templates_seeded_at: new Date().toISOString() }).eq('singleton', true)
+  // A conexão já está salva: falha nos templates nunca vira 500.
+  let failed: { name: string; error: string }[] = []
+  try {
+    failed = (await ensureWhatsAppTemplates(waba_id, token, SALES_TEMPLATES)).failed
+  } catch (err) {
+    failed = [{ name: '*', error: err instanceof Error ? err.message : 'erro ao criar templates' }]
+  }
+  if (failed.length === 0) {
+    const { error: seedError } = await admin
+      .from('sales_whatsapp_connection')
+      .update({ templates_seeded_at: new Date().toISOString() })
+      .eq('singleton', true)
+    if (seedError) {
+      Sentry.captureMessage('Falha ao marcar templates comerciais como criados', {
+        level: 'warning',
+        tags: { area: 'sales', flow: 'connect' },
+        extra: { message: seedError.message },
+      })
+    }
   } else {
     Sentry.captureMessage('Falha ao criar templates comerciais', {
       level: 'warning',
       tags: { area: 'sales', flow: 'connect' },
-      extra: { waba_id, failed: templates.failed },
+      extra: { waba_id, failed },
     })
   }
 

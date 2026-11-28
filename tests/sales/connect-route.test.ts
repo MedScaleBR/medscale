@@ -9,6 +9,8 @@ const g = vi.hoisted(() => ({
   failOn: null as string | null,
   templates: { created: [] as string[], existing: [] as string[], failed: [] as { name: string; error: string }[] },
   invalidate: vi.fn(),
+  existing: null as null | { wabaId: string; phoneNumberId: string; token: string },
+  templatesThrow: false,
 }))
 
 vi.mock('@/lib/supabase/server', () => ({ createAdminClient: () => g.supabase.client, createClient: async () => g.supabase.client }))
@@ -34,12 +36,13 @@ vi.mock('@/lib/meta/embedded-signup', () => ({
 vi.mock('@/lib/meta/whatsapp-templates', () => ({
   ensureWhatsAppTemplates: async (_w: string, _t: string, list: { name: string }[]) => {
     g.steps.push(`templates:${list.length}`)
+    if (g.templatesThrow) throw new Error('boom')
     return g.templates
   },
 }))
 vi.mock('@/lib/sales/connection', () => ({
   invalidateSalesConnectionCache: g.invalidate,
-  getSalesConnection: async () => ({ wabaId: 'waba-1', phoneNumberId: 'pn-1', token: 'tok' }),
+  getSalesConnection: async () => g.existing,
 }))
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }))
 
@@ -57,6 +60,8 @@ beforeEach(() => {
   g.failOn = null
   g.templates = { created: ['a', 'b', 'c'], existing: [], failed: [] }
   g.invalidate.mockClear()
+  g.existing = null
+  g.templatesThrow = false
   g.supabase = createSupabaseMock({ bot_config: { select: { data: null } } })
 })
 
@@ -91,6 +96,25 @@ describe('POST connect', () => {
     g.supabase = createSupabaseMock({ bot_config: { select: { data: { account_id: 'acc' } } } })
     expect((await POST(req())).status).toBe(409)
     expect(g.supabase.callsTo('sales_whatsapp_connection', 'upsert')).toHaveLength(0)
+  })
+
+  it('reconexão com outra WABA desinscreve a antiga e ainda grava', async () => {
+    g.existing = { wabaId: 'old-waba', phoneNumberId: 'old', token: 'old-tok' }
+    expect((await POST(req())).status).toBe(200)
+    expect(g.steps).toContain('unsubscribe')
+    expect(g.supabase.callsTo('sales_whatsapp_connection', 'upsert')).toHaveLength(1)
+  })
+
+  it('reconexão com a mesma WABA não desinscreve', async () => {
+    g.existing = { wabaId: 'waba-1', phoneNumberId: 'pn-1', token: 'tok' }
+    expect((await POST(req())).status).toBe(200)
+    expect(g.steps).not.toContain('unsubscribe')
+  })
+
+  it('exceção ao criar templates não vira 500 nem marca como criados', async () => {
+    g.templatesThrow = true
+    expect((await POST(req())).status).toBe(200)
+    expect(g.supabase.callsTo('sales_whatsapp_connection', 'update')).toHaveLength(0)
   })
 
   it('falha da Meta não grava nada', async () => {

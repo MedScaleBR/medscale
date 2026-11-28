@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server'
+import * as Sentry from '@sentry/nextjs'
 import { createAdminClient } from '@/lib/supabase/server'
 import { requireMedscaleAdmin } from '@/lib/admin/require-admin'
 import { ensureWhatsAppTemplates } from '@/lib/meta/whatsapp-templates'
@@ -16,10 +17,18 @@ export async function POST() {
   const result = await ensureWhatsAppTemplates(conn.wabaId, conn.token, SALES_TEMPLATES)
   clearTemplateCache()
   if (result.failed.length === 0) {
-    await createAdminClient()
+    const { error } = await createAdminClient()
       .from('sales_whatsapp_connection')
       .update({ templates_seeded_at: new Date().toISOString() })
       .eq('singleton', true)
+    if (error) {
+      Sentry.captureMessage('Falha ao marcar templates comerciais como criados', {
+        level: 'warning',
+        tags: { area: 'sales', flow: 'templates' },
+        extra: { message: error.message },
+      })
+      return NextResponse.json({ ok: false, failed: [], error: error.message }, { status: 500 })
+    }
   }
   return NextResponse.json({ ok: result.failed.length === 0, failed: result.failed })
 }
