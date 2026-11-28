@@ -21,13 +21,18 @@ beforeEach(() => {
 })
 
 describe('envio', () => {
-  it('texto manda JSON e devolve o id da Meta', async () => {
-    fetchMock.mockResolvedValue(ok({ messages: [{ id: 'wamid.1' }] }))
-    await expect(sendSalesText({ ...base, body: 'oi' })).resolves.toBe('wamid.1')
+  it('texto manda JSON e devolve o id da Meta e o wa_id do contato', async () => {
+    fetchMock.mockResolvedValue(ok({ contacts: [{ input: base.to, wa_id: '557199990000' }], messages: [{ id: 'wamid.1' }] }))
+    await expect(sendSalesText({ ...base, body: 'oi' })).resolves.toEqual({ id: 'wamid.1', waId: '557199990000' })
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toContain('/pn1/messages')
     expect(JSON.parse(init.body)).toMatchObject({ to: base.to, type: 'text', text: { body: 'oi' } })
     expect(init.headers.Authorization).toBe('Bearer tok')
+  })
+
+  it('sem contacts na resposta, waId é null', async () => {
+    fetchMock.mockResolvedValue(ok({ messages: [{ id: 'wamid.1' }] }))
+    await expect(sendSalesText({ ...base, body: 'oi' })).resolves.toEqual({ id: 'wamid.1', waId: null })
   })
 
   it('template leva as variáveis do corpo', async () => {

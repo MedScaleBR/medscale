@@ -67,7 +67,7 @@ describe('parseOutboundRequest', () => {
 
 describe('sendFromPanel', () => {
   it('texto com janela aberta: grava enviando, envia e marca enviada', async () => {
-    g.sendText.mockResolvedValue('wamid.1')
+    g.sendText.mockResolvedValue({ id: 'wamid.1', waId: null })
     const r = await sendFromPanel({ leadId: 'l1', request: { type: 'text', body: 'oi' }, userId: 'u1', now })
     expect(r).toEqual({ ok: true, messageId: 'm1' })
     expect(g.supabase.callsTo('sales_messages', 'insert')[0].payload).toMatchObject({
@@ -89,7 +89,7 @@ describe('sendFromPanel', () => {
 
   it('template com janela fechada é aceito e grava o texto renderizado', async () => {
     mock(closedLead)
-    g.sendTemplate.mockResolvedValue('wamid.2')
+    g.sendTemplate.mockResolvedValue({ id: 'wamid.2', waId: null })
     const r = await sendFromPanel({
       leadId: 'l1', userId: 'u1', now,
       request: { type: 'template', templateName: 'medscale_retomar_conversa', language: 'pt_BR', variables: ['Ana'] },
@@ -111,7 +111,7 @@ describe('sendFromPanel', () => {
     const blob = new Blob([new Uint8Array(10)], { type: 'application/pdf' })
     g.supabase.storage.download.mockResolvedValue({ data: blob, error: null })
     g.upload.mockResolvedValue('media-1')
-    g.sendMedia.mockResolvedValue('wamid.3')
+    g.sendMedia.mockResolvedValue({ id: 'wamid.3', waId: null })
     const r = await sendFromPanel({
       leadId: L1, userId: 'u1', now,
       request: { type: 'media', mediaPath: `${L1}/abc.pdf`, mime: 'application/pdf', filename: 'proposta.pdf', caption: 'Segue' },
@@ -155,7 +155,7 @@ describe('sendFromPanel', () => {
       sales_leads: { select: { data: openLead } },
       sales_messages: { insert: { data: { id: 'm1' } }, update: { error: { message: 'db fora' } } },
     })
-    g.sendText.mockResolvedValue('wamid.1')
+    g.sendText.mockResolvedValue({ id: 'wamid.1', waId: null })
     const r = await sendFromPanel({ leadId: 'l1', request: { type: 'text', body: 'oi' }, userId: 'u1', now })
     expect(r).toEqual({ ok: true, messageId: 'm1' })
     expect(sentry.captureMessage).toHaveBeenCalledWith(expect.stringContaining('db fora'), expect.objectContaining({ tags: { area: 'sales', flow: 'send' } }))
@@ -173,7 +173,7 @@ describe('retrySend', () => {
       sales_messages: { select: { data: { id: 'm9', lead_id: L1, direction: 'out', status: 'falhou', type: 'text', body: 'oi' } }, update: { data: [{ id: 'm9' }] } },
       sales_leads: { select: { data: openLead } },
     })
-    g.sendText.mockResolvedValue('wamid.9')
+    g.sendText.mockResolvedValue({ id: 'wamid.9', waId: null })
     const r = await retrySend({ messageId: 'm9', userId: 'u1', now })
     expect(r).toEqual({ ok: true, messageId: 'm9' })
     expect(g.supabase.callsTo('sales_messages', 'insert')).toHaveLength(0)
@@ -194,5 +194,49 @@ describe('retrySend', () => {
   it('não reenvia mensagem que não falhou', async () => {
     g.supabase = createSupabaseMock({ sales_messages: { select: { data: { id: 'm9', lead_id: L1, direction: 'out', status: 'lida', type: 'text', body: 'oi' } } } })
     expect(await retrySend({ messageId: 'm9', userId: 'u1', now })).toMatchObject({ ok: false, status: 409 })
+  })
+})
+
+describe('wa_id devolvido pela Meta', () => {
+  it('adota o wa_id como telefone do lead quando difere (celular sem o 9)', async () => {
+    g.sendText.mockResolvedValue({ id: 'wamid.1', waId: '557199990000' })
+    const r = await sendFromPanel({ leadId: 'l1', request: { type: 'text', body: 'oi' }, userId: 'u1', now })
+    expect(r).toEqual({ ok: true, messageId: 'm1' })
+    const phoneUpdate = g.supabase.callsTo('sales_leads', 'update').find((c) => (c.payload as Record<string, unknown>).phone)
+    expect(phoneUpdate?.payload).toEqual({ phone: '557199990000' })
+    expect(filterValue(phoneUpdate!, 'eq', 'id')).toBe(L1)
+  })
+
+  it('wa_id igual ao telefone ou ausente não mexe no lead', async () => {
+    g.sendText.mockResolvedValue({ id: 'wamid.1', waId: '5571999990000' })
+    await sendFromPanel({ leadId: 'l1', request: { type: 'text', body: 'oi' }, userId: 'u1', now })
+    g.sendText.mockResolvedValue({ id: 'wamid.2', waId: null })
+    await sendFromPanel({ leadId: 'l1', request: { type: 'text', body: 'oi' }, userId: 'u1', now })
+    const updates = g.supabase.callsTo('sales_leads', 'update')
+    expect(updates.some((c) => 'phone' in (c.payload as Record<string, unknown>))).toBe(false)
+  })
+
+  it('telefone já usado por outro lead: envio continua ok e vai ao Sentry', async () => {
+    g.supabase = createSupabaseMock({
+      sales_leads: {
+        select: { data: openLead },
+        update: (call) => ('phone' in (call.payload as Record<string, unknown>) ? { error: { message: 'duplicate key', code: '23505' } } : { error: null }),
+      },
+      sales_messages: { insert: { data: { id: 'm1' } } },
+    })
+    g.sendText.mockResolvedValue({ id: 'wamid.1', waId: '557199990000' })
+    const r = await sendFromPanel({ leadId: 'l1', request: { type: 'text', body: 'oi' }, userId: 'u1', now })
+    expect(r).toEqual({ ok: true, messageId: 'm1' })
+    expect(sentry.captureMessage).toHaveBeenCalledWith(expect.stringContaining('telefone do lead'), expect.anything())
+  })
+
+  it('retry também adota o wa_id', async () => {
+    g.supabase = createSupabaseMock({
+      sales_messages: { select: { data: { id: 'm9', lead_id: L1, direction: 'out', status: 'falhou', type: 'text', body: 'oi' } }, update: { data: [{ id: 'm9' }] } },
+      sales_leads: { select: { data: openLead } },
+    })
+    g.sendText.mockResolvedValue({ id: 'wamid.9', waId: '557199990000' })
+    await retrySend({ messageId: 'm9', userId: 'u1', now })
+    expect(g.supabase.callsTo('sales_leads', 'update').map((c) => c.payload)).toContainEqual({ phone: '557199990000' })
   })
 })

@@ -7,6 +7,7 @@ import {
   extensionForMime,
   messagePreview,
   normalizeLeadPhone,
+  leadPhoneVariants,
   leadDisplayName,
   matchesLeadSearch,
 } from '@/lib/sales/rules'
@@ -69,6 +70,12 @@ describe('telefone e nome', () => {
   })
   it('aceita número estrangeiro com + e DDI', () => {
     expect(normalizeLeadPhone('+1 415 555 0123')).toBe('14155550123')
+  })
+  it('variantes do celular brasileiro com e sem o 9', () => {
+    expect(leadPhoneVariants('5571999990000')).toEqual(['5571999990000', '557199990000'])
+    expect(leadPhoneVariants('557199990000')).toEqual(['5571999990000', '557199990000'])
+    expect(leadPhoneVariants('5571399990000')).toEqual(['5571399990000'])
+    expect(leadPhoneVariants('14155550123')).toEqual(['14155550123'])
   })
   it('recusa lixo', () => {
     expect(normalizeLeadPhone('abc')).toBeNull()

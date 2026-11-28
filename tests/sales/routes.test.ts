@@ -65,6 +65,16 @@ describe('POST /conversations', () => {
     expect(upsert.payload).toEqual({ phone: '5571999990000' })
     expect(g.send).toHaveBeenCalledWith(expect.objectContaining({ leadId: 'l9', request: expect.objectContaining({ type: 'template' }) }))
   })
+  it('reaproveita o lead do mesmo celular sem o 9 em vez de criar outro', async () => {
+    g.supabase = createSupabaseMock({ sales_leads: { select: { data: { id: 'l-antigo' } } } })
+    g.send.mockResolvedValue({ ok: true, messageId: 'm1' })
+    const res = await postConversation(json('http://x', { phone: '(71) 99999-0000', templateName: 't', language: 'pt_BR', variables: ['Ana'] }))
+    expect(await res.json()).toEqual({ ok: true, leadId: 'l-antigo' })
+    const find = g.supabase.callsTo('sales_leads', 'select')[0]
+    expect(find.filters).toContainEqual(['in', 'phone', ['5571999990000', '557199990000']])
+    expect(g.supabase.callsTo('sales_leads', 'upsert')).toHaveLength(0)
+    expect(g.send).toHaveBeenCalledWith(expect.objectContaining({ leadId: 'l-antigo' }))
+  })
   it('recusa telefone inválido', async () => {
     expect((await postConversation(json('http://x', { phone: '123', templateName: 't', language: 'pt_BR', variables: [] }))).status).toBe(400)
   })

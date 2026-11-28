@@ -25,16 +25,24 @@ async function metaRequest<T>(path: string, token: string, init: { method?: stri
   return json as T
 }
 
-async function sendMessage(phoneNumberId: string, token: string, to: string, payload: Record<string, unknown>): Promise<string> {
-  const data = await metaRequest<{ messages?: { id: string }[] }>(`/${phoneNumberId}/messages`, token, {
+// `waId` é o telefone como o WhatsApp o reconhece (contacts[0].wa_id). No
+// Brasil a Meta costuma tirar o 9 do celular: é com esse número que a resposta
+// do lead chega no webhook.
+export interface SentMessage {
+  id: string
+  waId: string | null
+}
+
+async function sendMessage(phoneNumberId: string, token: string, to: string, payload: Record<string, unknown>): Promise<SentMessage> {
+  const data = await metaRequest<{ messages?: { id: string }[]; contacts?: { wa_id?: string }[] }>(`/${phoneNumberId}/messages`, token, {
     json: { messaging_product: 'whatsapp', recipient_type: 'individual', to, ...payload },
   })
   const id = data.messages?.[0]?.id
   if (!id) throw new MetaApiError('A Meta não devolveu o id da mensagem.', null, null, 200)
-  return id
+  return { id, waId: data.contacts?.[0]?.wa_id ?? null }
 }
 
-export function sendSalesText(p: { phoneNumberId: string; token: string; to: string; body: string }): Promise<string> {
+export function sendSalesText(p: { phoneNumberId: string; token: string; to: string; body: string }): Promise<SentMessage> {
   return sendMessage(p.phoneNumberId, p.token, p.to, { type: 'text', text: { body: p.body, preview_url: true } })
 }
 
@@ -45,7 +53,7 @@ export function sendSalesTemplate(p: {
   name: string
   language: string
   variables: string[]
-}): Promise<string> {
+}): Promise<SentMessage> {
   const template: Record<string, unknown> = { name: p.name, language: { code: p.language } }
   if (p.variables.length) {
     template.components = [{ type: 'body', parameters: p.variables.map((text) => ({ type: 'text', text })) }]
@@ -77,7 +85,7 @@ export function sendSalesMedia(p: {
   mediaId: string
   caption: string | null
   filename: string | null
-}): Promise<string> {
+}): Promise<SentMessage> {
   const media: Record<string, string> = { id: p.mediaId }
   // Áudio não aceita legenda na Cloud API.
   if (p.caption && p.kind !== 'audio') media.caption = p.caption

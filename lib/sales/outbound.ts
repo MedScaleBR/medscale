@@ -3,7 +3,7 @@ import { createAdminClient } from '@/lib/supabase/server'
 import { MetaApiError } from '@/lib/meta/graph'
 import type { SalesMessageType } from '@/types/database'
 import { getSalesConnection, type SalesConnection } from './connection'
-import { listApprovedTemplates, sendSalesMedia, sendSalesTemplate, sendSalesText, uploadSalesMedia } from './meta'
+import { listApprovedTemplates, sendSalesMedia, sendSalesTemplate, sendSalesText, uploadSalesMedia, type SentMessage } from './meta'
 import { isWindowOpen, messagePreview, validateOutboundMedia, baseMime, SALES_MEDIA_BUCKET } from './rules'
 import { renderTemplate } from './templates'
 
@@ -47,7 +47,7 @@ export function parseOutboundRequest(body: unknown): OutboundRequest | null {
 
 type Prepared = {
   row: { type: SalesMessageType; body: string | null; media_path?: string; media_mime?: string; media_filename?: string | null; template_name?: string; template_language?: string; template_variables?: string[] }
-  send: (conn: SalesConnection, to: string) => Promise<string>
+  send: (conn: SalesConnection, to: string) => Promise<SentMessage>
 }
 
 const fail = (status: number, error: string, extra: Partial<Extract<SendResult, { ok: false }>> = {}): SendResult => ({ ok: false, status, error, ...extra })
@@ -117,15 +117,23 @@ function report(what: string, message: string, messageId: string) {
 async function deliver(p: { conn: SalesConnection; leadId: string; phone: string; messageId: string; prepared: Prepared; now: Date }): Promise<SendResult> {
   const supabase = createAdminClient()
   try {
-    const whatsappId = await p.prepared.send(p.conn, p.phone)
+    const sent = await p.prepared.send(p.conn, p.phone)
     // A Meta já aceitou: falha de gravação não vira falha de envio, só vai para o Sentry.
-    const { error: msgErr } = await supabase.from('sales_messages').update({ whatsapp_id: whatsappId, status: 'enviada', error: null }).eq('id', p.messageId)
+    const { error: msgErr } = await supabase.from('sales_messages').update({ whatsapp_id: sent.id, status: 'enviada', error: null }).eq('id', p.messageId)
     if (msgErr) report('mensagem', msgErr.message, p.messageId)
     const { error: leadErr } = await supabase
       .from('sales_leads')
       .update({ last_message_at: p.now.toISOString(), last_message_preview: messagePreview(p.prepared.row.type, p.prepared.row.body) })
       .eq('id', p.leadId)
     if (leadErr) report('lead', leadErr.message, p.messageId)
+    // O lead passa a usar o telefone como o WhatsApp o reconhece (ex.: sem o 9
+    // do celular), que é o `from` da resposta no webhook. Se outro lead já tem
+    // esse telefone (unique), mantém como está: o sales_record_inbound também
+    // casa pela chave brasileira (DDD + 8 dígitos finais).
+    if (sent.waId && sent.waId !== p.phone) {
+      const { error: phoneErr } = await supabase.from('sales_leads').update({ phone: sent.waId }).eq('id', p.leadId)
+      if (phoneErr) report('telefone do lead', phoneErr.message, p.messageId)
+    }
     return { ok: true, messageId: p.messageId }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Falha no envio.'

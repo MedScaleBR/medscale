@@ -136,6 +136,16 @@ export function normalizeLeadPhone(input: string): string | null {
   return normalizeBrazilianPhone(trimmed)
 }
 
+/**
+ * Formas do mesmo celular brasileiro com e sem o 9 (a Meta varia entre elas).
+ * Fora desse formato devolve só o próprio telefone.
+ */
+export function leadPhoneVariants(phone: string): string[] {
+  const m = /^55(\d{2})9?(\d{8})$/.exec(phone)
+  if (!m) return [phone]
+  return [`55${m[1]}9${m[2]}`, `55${m[1]}${m[2]}`]
+}
+
 type LeadName = { display_name: string | null; profile_name: string | null; phone: string }
 
 export function leadDisplayName(lead: LeadName): string {

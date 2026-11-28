@@ -3474,6 +3474,9 @@ create table if not exists public.sales_push_subscriptions (
 
 -- Mensagem recebida: grava a mensagem e atualiza o lead numa transação.
 -- Reenvio da Meta (mesmo whatsapp_id) não grava nada e devolve zero linhas.
+-- O lead é procurado pelo telefone exato e, para celular brasileiro, também
+-- pela forma com/sem o 9 (mesmo DDD e mesmos 8 dígitos finais): a Meta varia
+-- entre as duas e a "Nova conversa" grava com o 9.
 create or replace function public.sales_record_inbound(
   p_phone text,
   p_profile_name text,
@@ -3490,16 +3493,36 @@ language plpgsql as $$
 declare
   v_lead uuid;
   v_msg uuid;
+  v_variants text[] := array[p_phone];
 begin
   if exists (select 1 from public.sales_messages where whatsapp_id = p_whatsapp_id) then
     return;
   end if;
 
-  insert into public.sales_leads (phone, profile_name)
-  values (p_phone, p_profile_name)
-  on conflict (phone) do update
-    set profile_name = coalesce(excluded.profile_name, public.sales_leads.profile_name)
-  returning id into v_lead;
+  if p_phone ~ '^55[0-9]{2}9?[0-9]{8}$' then
+    v_variants := array[
+      substr(p_phone, 1, 4) || '9' || right(p_phone, 8),
+      substr(p_phone, 1, 4) || right(p_phone, 8)
+    ];
+  end if;
+
+  select l.id into v_lead
+    from public.sales_leads l
+   where l.phone = any(v_variants)
+   order by (l.phone = p_phone) desc, l.created_at
+   limit 1;
+
+  if v_lead is not null then
+    update public.sales_leads l
+       set profile_name = coalesce(p_profile_name, l.profile_name)
+     where l.id = v_lead;
+  else
+    insert into public.sales_leads (phone, profile_name)
+    values (p_phone, p_profile_name)
+    on conflict (phone) do update
+      set profile_name = coalesce(excluded.profile_name, public.sales_leads.profile_name)
+    returning id into v_lead;
+  end if;
 
   insert into public.sales_messages (lead_id, direction, type, body, media_mime, media_filename, whatsapp_id, status, created_at)
   values (v_lead, 'in', p_type, p_body, p_media_mime, p_media_filename, p_whatsapp_id, 'recebida', p_at)
