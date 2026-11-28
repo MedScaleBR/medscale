@@ -39,7 +39,7 @@ export async function getSubscriptionStatus(): Promise<SubscriptionStatus> {
 
 // Registra o SW (idempotente), pede permissão se necessário, cria a
 // PushSubscription e persiste no backend.
-export async function subscribeToPush(): Promise<void> {
+export async function subscribeToPush(subscribePath = '/api/push/subscribe'): Promise<void> {
   if (!isSupported()) throw new Error('Push não suportado neste navegador')
 
   const vapidKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
@@ -60,7 +60,7 @@ export async function subscribeToPush(): Promise<void> {
   }
 
   const json = sub.toJSON()
-  const res = await fetch('/api/push/subscribe', {
+  const res = await fetch(subscribePath, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -76,15 +76,17 @@ export async function subscribeToPush(): Promise<void> {
 }
 
 // Remove a subscription do backend e do browser.
-export async function unsubscribeFromPush(): Promise<void> {
+export async function unsubscribeFromPush(
+  unsubscribe: { path: string; method: 'POST' | 'DELETE' } = { path: '/api/push/unsubscribe', method: 'POST' }
+): Promise<void> {
   if (!isSupported()) return
 
   const registration = await navigator.serviceWorker.getRegistration()
   const sub = await registration?.pushManager.getSubscription()
   if (!sub) return
 
-  await fetch('/api/push/unsubscribe', {
-    method: 'POST',
+  await fetch(unsubscribe.path, {
+    method: unsubscribe.method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ endpoint: sub.endpoint }),
   }).catch(() => {})
