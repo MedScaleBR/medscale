@@ -140,7 +140,9 @@ end;
 $$;
 
 revoke all on function public.sales_record_inbound(text,text,text,text,text,text,text,text,timestamptz) from public, anon, authenticated;
+grant execute on function public.sales_record_inbound(text,text,text,text,text,text,text,text,timestamptz) to service_role;
 revoke all on function public.sales_apply_status(text,text,text) from public, anon, authenticated;
+grant execute on function public.sales_apply_status(text,text,text) to service_role;
 
 alter table public.sales_whatsapp_connection enable row level security;
 alter table public.sales_leads               enable row level security;
