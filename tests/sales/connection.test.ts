@@ -39,10 +39,19 @@ describe('conexão comercial', () => {
     expect(g.supabase.callsTo('sales_whatsapp_connection')).toHaveLength(2)
   })
 
-  it('erro de banco não derruba: devolve null sem cachear', async () => {
+  it('erro de banco lança e não cacheia', async () => {
     g.supabase = createSupabaseMock({ sales_whatsapp_connection: { select: { data: null, error: { message: 'x' } } } })
-    await expect(getSalesPhoneNumberId()).resolves.toBeNull()
-    await getSalesPhoneNumberId()
+    await expect(getSalesPhoneNumberId()).rejects.toThrow(/lookup failed/)
+    await expect(getSalesPhoneNumberId()).rejects.toThrow()
     expect(g.supabase.callsTo('sales_whatsapp_connection')).toHaveLength(2)
+  })
+
+  it('fresh ignora o cache (null cacheado e depois conectado)', async () => {
+    g.supabase = createSupabaseMock({ sales_whatsapp_connection: { select: { data: null } } })
+    await expect(getSalesPhoneNumberId()).resolves.toBeNull()
+    g.supabase = createSupabaseMock({ sales_whatsapp_connection: { select: { data: { phone_number_id: 'pn-vendas' } } } })
+    await expect(getSalesPhoneNumberId()).resolves.toBeNull()
+    await expect(getSalesPhoneNumberId({ fresh: true })).resolves.toBe('pn-vendas')
+    await expect(getSalesPhoneNumberId()).resolves.toBe('pn-vendas')
   })
 })

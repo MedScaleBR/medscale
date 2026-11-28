@@ -38,13 +38,17 @@ export async function getSalesConnection(): Promise<SalesConnection | null> {
   }
 }
 
-export async function getSalesPhoneNumberId(): Promise<string | null> {
-  if (cached && Date.now() - cached.at < TTL_MS) return cached.value
+// Erro de banco LANÇA (não devolve null): quem chama precisa distinguir
+// "número comercial não conectado" de "não deu pra saber". O webhook responde
+// 500 para a Meta reentregar; o embedded signup recusa a conexão.
+// `fresh: true` ignora o cache (recheck antes de descartar uma mensagem).
+export async function getSalesPhoneNumberId(opts: { fresh?: boolean } = {}): Promise<string | null> {
+  if (!opts.fresh && cached && Date.now() - cached.at < TTL_MS) return cached.value
   const { data, error } = await createAdminClient()
     .from('sales_whatsapp_connection')
     .select('phone_number_id')
     .maybeSingle()
-  if (error) return null
+  if (error) throw new Error(`sales_whatsapp_connection lookup failed: ${error.message}`)
   cached = { at: Date.now(), value: data?.phone_number_id ?? null }
   return cached.value
 }

@@ -55,8 +55,21 @@ vi.mock('@/lib/whatsapp/confirm-appointment', () => ({ confirmReminderAppointmen
 
 import { POST } from '@/app/api/whatsapp/webhook/route'
 
-const s = vi.hoisted(() => ({ handleSalesWebhook: vi.fn(async () => undefined) }))
-vi.mock('@/lib/sales/connection', () => ({ getSalesPhoneNumberId: async () => 'pn-vendas' }))
+const s = vi.hoisted(() => ({
+  handleSalesWebhook: vi.fn(async () => undefined),
+  // cached: o que o cache de 60 s devolve; fresh: o que o banco devolve agora.
+  cached: 'pn-vendas' as string | null | Error,
+  fresh: 'pn-vendas' as string | null | Error,
+  lookups: [] as Array<{ fresh?: boolean }>,
+}))
+vi.mock('@/lib/sales/connection', () => ({
+  getSalesPhoneNumberId: async (opts: { fresh?: boolean } = {}) => {
+    s.lookups.push(opts)
+    const v = opts.fresh ? s.fresh : s.cached
+    if (v instanceof Error) throw v
+    return v
+  },
+}))
 vi.mock('@/lib/sales/webhook', () => ({ handleSalesWebhook: s.handleSalesWebhook }))
 
 import { NextRequest } from 'next/server'
@@ -77,6 +90,9 @@ beforeEach(() => {
   g.recordBusinessEcho.mockClear()
   g.supabase = createSupabaseMock()
   s.handleSalesWebhook.mockClear()
+  s.cached = 'pn-vendas'
+  s.fresh = 'pn-vendas'
+  s.lookups = []
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -106,5 +122,59 @@ describe('número comercial no webhook', () => {
     const res = await POST(new NextRequest('http://localhost/api/whatsapp/webhook', { method: 'POST', body, headers: { 'x-hub-signature-256': 'sha256=errada' } }))
     expect(res.status).toBe(401)
     expect(s.handleSalesWebhook).not.toHaveBeenCalled()
+  })
+
+  it('echo do app no número comercial vai para o módulo comercial, não para recordBusinessEcho', async () => {
+    const value = { message_echoes: [{ id: 'e1', from: 'pn-vendas', to: '5571999990000', type: 'text', text: { body: 'oi' }, timestamp: '1700000000' }] }
+    const res = await post(value)
+    expect(res.status).toBe(200)
+    for (const fn of g.afterCallbacks) await fn()
+    expect(s.handleSalesWebhook).toHaveBeenCalledWith(expect.objectContaining({ message_echoes: value.message_echoes }))
+    expect(g.recordBusinessEcho).not.toHaveBeenCalled()
+  })
+
+  it('null no cache e número recém-conectado: o recheck fresco desvia para o comercial', async () => {
+    s.cached = null
+    g.supabase = createSupabaseMock({ bot_config: { select: { data: null } } })
+    const value = { contacts: [], messages: [{ id: 'w1', from: '5571999990000', type: 'text', text: { body: 'oi' } }] }
+    const res = await post(value)
+    expect(res.status).toBe(200)
+    for (const fn of g.afterCallbacks) await fn()
+    expect(s.lookups).toContainEqual({ fresh: true })
+    expect(s.handleSalesWebhook).toHaveBeenCalledWith(expect.objectContaining({ messages: value.messages }))
+    expect(g.processIncomingMessage).not.toHaveBeenCalled()
+    expect(g.supabase.callsTo('webhook_logs')).toHaveLength(0)
+  })
+
+  it('número que não é nem comercial nem de clínica continua account_not_found', async () => {
+    s.cached = null
+    s.fresh = null
+    g.supabase = createSupabaseMock({ bot_config: { select: { data: null } } })
+    const res = await post({ contacts: [], messages: [{ id: 'w1', from: '5571999990000', type: 'text', text: { body: 'oi' } }] })
+    expect(await res.json()).toEqual({ status: 'account_not_found' })
+    expect(s.handleSalesWebhook).not.toHaveBeenCalled()
+  })
+
+  it('erro ao consultar o número comercial: 500 (a Meta reentrega) e nada mais roda', async () => {
+    s.cached = new Error('db fora')
+    const res = await post({ contacts: [], messages: [{ id: 'w1', from: '5571999990000', type: 'text', text: { body: 'oi' } }] })
+    expect(res.status).toBe(500)
+    for (const fn of g.afterCallbacks) await fn()
+    expect(g.afterCallbacks).toHaveLength(0)
+    expect(s.handleSalesWebhook).not.toHaveBeenCalled()
+    expect(g.processIncomingMessage).not.toHaveBeenCalled()
+    expect(g.recordBusinessEcho).not.toHaveBeenCalled()
+    expect(g.supabase.callsTo('bot_config')).toHaveLength(0)
+    expect(g.supabase.callsTo('webhook_logs')).toHaveLength(0)
+  })
+
+  it('erro no recheck fresco também devolve 500 sem rodar nada da Clara', async () => {
+    s.cached = null
+    s.fresh = new Error('db fora')
+    g.supabase = createSupabaseMock({ bot_config: { select: { data: null } } })
+    const res = await post({ message_echoes: [{ id: 'e1', from: 'pn-vendas', to: '5571999990000', type: 'text', text: { body: 'oi' } }] })
+    expect(res.status).toBe(500)
+    expect(g.afterCallbacks).toHaveLength(0)
+    expect(g.supabase.callsTo('webhook_logs')).toHaveLength(0)
   })
 })

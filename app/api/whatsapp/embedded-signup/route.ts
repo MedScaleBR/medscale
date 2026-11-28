@@ -59,8 +59,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Falha ao conectar com a Meta.' }, { status: 400 })
   }
 
-  // O número comercial da MedScale nunca pode virar número da Clara.
-  if (phone_number_id === (await getSalesPhoneNumberId())) {
+  // O número comercial da MedScale nunca pode virar número da Clara. Sem
+  // conseguir consultar, falha fechado (não conecta).
+  let salesPhoneNumberId: string | null
+  try {
+    salesPhoneNumberId = await getSalesPhoneNumberId({ fresh: true })
+  } catch (err) {
+    Sentry.captureException(err, { tags: { area: 'meta', flow: 'embedded_signup' } })
+    return NextResponse.json({ error: 'Não foi possível validar o número agora. Tente novamente.' }, { status: 500 })
+  }
+  if (phone_number_id === salesPhoneNumberId) {
     return NextResponse.json({ error: 'Este número já é usado pela MedScale e não pode ser conectado à Clara.' }, { status: 409 })
   }
 
