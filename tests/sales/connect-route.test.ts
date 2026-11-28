@@ -1,0 +1,111 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { NextRequest, NextResponse } from 'next/server'
+import { createSupabaseMock, type SupabaseMock } from '../helpers/supabase-mock'
+
+const g = vi.hoisted(() => ({
+  supabase: null as unknown as SupabaseMock,
+  isAdmin: true,
+  steps: [] as string[],
+  failOn: null as string | null,
+  templates: { created: [] as string[], existing: [] as string[], failed: [] as { name: string; error: string }[] },
+  invalidate: vi.fn(),
+}))
+
+vi.mock('@/lib/supabase/server', () => ({ createAdminClient: () => g.supabase.client, createClient: async () => g.supabase.client }))
+vi.mock('@/lib/admin/require-admin', () => ({
+  requireMedscaleAdmin: async () =>
+    g.isAdmin ? { supabase: g.supabase.client, user: { id: 'admin-1' } } : { error: NextResponse.json({ error: 'Acesso negado' }, { status: 403 }) },
+}))
+vi.mock('@/lib/crypto', () => ({ encryptToken: (t: string) => `enc:${t}`, decryptToken: (t: string) => t }))
+const step = async (name: string, value?: unknown) => {
+  g.steps.push(name)
+  if (g.failOn === name) throw new Error(`falhou em ${name}`)
+  return value
+}
+vi.mock('@/lib/meta/embedded-signup', () => ({
+  isEmbeddedSignupConfigured: () => true,
+  exchangeEmbeddedSignupCode: () => step('exchange', 'tok'),
+  subscribeAppToWaba: () => step('subscribe'),
+  unsubscribeAppFromWaba: () => step('unsubscribe'),
+  registerPhoneNumber: () => step('register'),
+  fetchPhoneNumberInfo: () => step('info', { displayPhoneNumber: '+55 71 3000-0000', verifiedName: 'MedScale' }),
+  generatePin: () => '654321',
+}))
+vi.mock('@/lib/meta/whatsapp-templates', () => ({
+  ensureWhatsAppTemplates: async (_w: string, _t: string, list: { name: string }[]) => {
+    g.steps.push(`templates:${list.length}`)
+    return g.templates
+  },
+}))
+vi.mock('@/lib/sales/connection', () => ({
+  invalidateSalesConnectionCache: g.invalidate,
+  getSalesConnection: async () => ({ wabaId: 'waba-1', phoneNumberId: 'pn-1', token: 'tok' }),
+}))
+vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }))
+
+import { POST, DELETE } from '@/app/api/admin/sales/whatsapp/connect/route'
+
+const req = () =>
+  new NextRequest('http://localhost/api/admin/sales/whatsapp/connect', {
+    method: 'POST',
+    body: JSON.stringify({ code: 'c', waba_id: 'waba-1', phone_number_id: 'pn-1' }),
+  })
+
+beforeEach(() => {
+  g.isAdmin = true
+  g.steps = []
+  g.failOn = null
+  g.templates = { created: ['a', 'b', 'c'], existing: [], failed: [] }
+  g.invalidate.mockClear()
+  g.supabase = createSupabaseMock({ bot_config: { select: { data: null } } })
+})
+
+describe('POST connect', () => {
+  it('recusa quem não é admin', async () => {
+    g.isAdmin = false
+    expect((await POST(req())).status).toBe(403)
+    expect(g.steps).toEqual([])
+  })
+
+  it('faz os passos da Meta, grava a conexão e cria os templates comerciais', async () => {
+    const res = await POST(req())
+    expect(res.status).toBe(200)
+    expect(g.steps).toEqual(['exchange', 'subscribe', 'register', 'info', 'templates:3'])
+    const upsert = g.supabase.callsTo('sales_whatsapp_connection', 'upsert')[0]
+    expect(upsert.payload).toMatchObject({
+      singleton: true, waba_id: 'waba-1', phone_number_id: 'pn-1', meta_token: 'enc:tok',
+      whatsapp_pin: 'enc:654321', display_phone_number: '+55 71 3000-0000', connected_by: 'admin-1',
+    })
+    const seeded = g.supabase.callsTo('sales_whatsapp_connection', 'update')[0]
+    expect(seeded.payload).toHaveProperty('templates_seeded_at')
+    expect(g.invalidate).toHaveBeenCalled()
+  })
+
+  it('não marca templates como criados se algum falhou', async () => {
+    g.templates = { created: [], existing: [], failed: [{ name: 'x', error: 'y' }] }
+    expect((await POST(req())).status).toBe(200)
+    expect(g.supabase.callsTo('sales_whatsapp_connection', 'update')).toHaveLength(0)
+  })
+
+  it('recusa número que já é de uma clínica, sem gravar', async () => {
+    g.supabase = createSupabaseMock({ bot_config: { select: { data: { account_id: 'acc' } } } })
+    expect((await POST(req())).status).toBe(409)
+    expect(g.supabase.callsTo('sales_whatsapp_connection', 'upsert')).toHaveLength(0)
+  })
+
+  it('falha da Meta não grava nada', async () => {
+    g.failOn = 'register'
+    expect((await POST(req())).status).toBe(400)
+    expect(g.supabase.callsTo('sales_whatsapp_connection', 'upsert')).toHaveLength(0)
+  })
+})
+
+describe('DELETE connect', () => {
+  it('apaga só a conexão e invalida o cache', async () => {
+    expect((await DELETE()).status).toBe(200)
+    expect(g.supabase.callsTo('sales_whatsapp_connection', 'delete')).toHaveLength(1)
+    expect(g.supabase.callsTo('sales_leads')).toHaveLength(0)
+    expect(g.supabase.callsTo('sales_messages')).toHaveLength(0)
+    expect(g.invalidate).toHaveBeenCalled()
+  })
+})
