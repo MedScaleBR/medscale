@@ -12,5 +12,5 @@ export const config = {
   // — o push para de funcionar silenciosamente. O mesmo vale para o manifest
   // do app do admin (`admin.webmanifest`): a busca do manifest não leva
   // cookies e o redirect devolveria HTML, e o iOS ignoraria o app.
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|sw.js|.*\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)'],
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|sw.js|.*\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)'],
 }
