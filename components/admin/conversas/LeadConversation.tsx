@@ -1,0 +1,108 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, PanelRight } from 'lucide-react'
+import { createClient } from '@/lib/supabase/client'
+import { leadDisplayName } from '@/lib/sales/rules'
+import type { Lead, Message } from './types'
+import { MessageBubble } from './MessageBubble'
+import { Composer } from './Composer'
+import { LeadPanel } from './LeadPanel'
+
+export function LeadConversation({
+  lead,
+  onBack,
+  onLeadChange,
+  onTokenExpired,
+}: {
+  lead: Lead
+  onBack: () => void
+  onLeadChange: (lead: Lead) => void
+  onTokenExpired: () => void
+}) {
+  const [messages, setMessages] = useState<Message[]>([])
+  const [loading, setLoading] = useState(true)
+  const [panelOpen, setPanelOpen] = useState(false)
+  const bottomRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    const supabase = createClient()
+    let alive = true
+    supabase
+      .from('sales_messages')
+      .select('*')
+      .eq('lead_id', lead.id)
+      .order('created_at', { ascending: true })
+      .limit(500)
+      .then(({ data }) => {
+        if (!alive) return
+        setMessages(data ?? [])
+        setLoading(false)
+      })
+
+    const channel = supabase
+      .channel(`sales-messages-${lead.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'sales_messages', filter: `lead_id=eq.${lead.id}` }, (payload) => {
+        const msg = payload.new as Message
+        setMessages((prev) => {
+          const i = prev.findIndex((m) => m.id === msg.id)
+          if (i === -1) return [...prev, msg]
+          const next = [...prev]
+          next[i] = msg
+          return next
+        })
+      })
+      .subscribe()
+    return () => {
+      alive = false
+      supabase.removeChannel(channel)
+    }
+  }, [lead.id])
+
+  // Abrir (ou receber mensagem com a conversa aberta) zera as não lidas.
+  useEffect(() => {
+    if (lead.unread_count === 0) return
+    createClient().from('sales_leads').update({ unread_count: 0 }).eq('id', lead.id).then(() => {})
+  }, [lead.id, lead.unread_count])
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: 'end' })
+  }, [messages.length])
+
+  const name = leadDisplayName(lead)
+
+  return (
+    <div className="flex min-h-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-center gap-2 border-b border-gray-200 px-3 py-2">
+          <button onClick={onBack} className="rounded p-1 md:hidden" aria-label="Voltar para a lista">
+            <ArrowLeft className="h-5 w-5" aria-hidden />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium text-gray-900">{name}</p>
+            <p className="text-xs text-gray-500">+{lead.phone}</p>
+          </div>
+          <button
+            onClick={() => setPanelOpen((v) => !v)}
+            className="rounded p-1 lg:hidden"
+            aria-label="Dados do lead"
+            aria-expanded={panelOpen}
+          >
+            <PanelRight className="h-5 w-5" aria-hidden />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-[var(--navy-06)] p-4">
+          {loading && <p className="text-center text-sm text-gray-400">Carregando…</p>}
+          {messages.map((m) => (
+            <MessageBubble key={m.id} message={m} onTokenExpired={onTokenExpired} />
+          ))}
+          <div ref={bottomRef} />
+        </div>
+        <Composer lead={lead} onTokenExpired={onTokenExpired} />
+      </div>
+      <aside className={`${panelOpen ? 'flex' : 'hidden'} w-full max-w-[320px] flex-col border-l border-gray-200 lg:flex`}>
+        <LeadPanel lead={lead} onChange={onLeadChange} />
+      </aside>
+    </div>
+  )
+}
