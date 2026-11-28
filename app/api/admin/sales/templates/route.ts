@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { requireMedscaleAdmin } from '@/lib/admin/require-admin'
 import { getSalesConnection } from '@/lib/sales/connection'
 import { listApprovedTemplates } from '@/lib/sales/meta'
+import { MetaApiError } from '@/lib/meta/graph'
 
 export async function GET() {
   const auth = await requireMedscaleAdmin()
@@ -11,6 +12,12 @@ export async function GET() {
   try {
     return NextResponse.json({ templates: await listApprovedTemplates(conn.wabaId, conn.token) })
   } catch (err) {
-    return NextResponse.json({ error: err instanceof Error ? err.message : 'Falha ao listar templates.' }, { status: 502 })
+    return NextResponse.json(
+      {
+        error: err instanceof Error ? err.message : 'Falha ao listar templates.',
+        tokenExpired: err instanceof MetaApiError && err.isTokenExpired,
+      },
+      { status: 502 }
+    )
   }
 }

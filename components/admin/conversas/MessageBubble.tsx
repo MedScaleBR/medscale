@@ -51,7 +51,7 @@ export function MessageBubble({ message, onTokenExpired }: { message: Message; o
         {hasMedia && <Media message={message} />}
         {message.body && <p className="whitespace-pre-wrap break-words">{message.body}</p>}
         <p className="mt-1 flex items-center justify-end gap-1 text-[11px] text-gray-500">
-          {new Date(message.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+          {new Date(message.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })}
           {out && message.status !== 'falhou' && (
             <span className={message.status === 'lida' ? 'text-sky-500' : ''} role="img" aria-label={message.status}>{STATUS_ICON[message.status]}</span>
           )}

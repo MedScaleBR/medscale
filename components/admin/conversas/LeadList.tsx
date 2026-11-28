@@ -12,10 +12,10 @@ const STAGES = Object.keys(STAGE_LABELS) as SalesStage[]
 function shortTime(iso: string | null): string {
   if (!iso) return ''
   const d = new Date(iso)
-  const today = new Date()
-  return d.toDateString() === today.toDateString()
-    ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
-    : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })
+  const dia = (x: Date) => x.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })
+  return dia(d) === dia(new Date())
+    ? d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' })
+    : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' })
 }
 
 export function LeadList({

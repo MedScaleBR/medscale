@@ -15,6 +15,7 @@ export function NewConversationDialog({
   onTokenExpired: () => void
 }) {
   const [phone, setPhone] = useState('')
+  const [createdLeadId, setCreatedLeadId] = useState<string | null>(null)
   const valid = normalizeLeadPhone(phone) !== null
 
   const submit = async (t: { templateName: string; language: string; variables: string[] }) => {
@@ -25,7 +26,9 @@ export function NewConversationDialog({
     })
     const json = await res.json().catch(() => ({}))
     if (json.tokenExpired) onTokenExpired()
-    if (json.leadId) return onCreated(json.leadId)
+    if (res.ok && json.leadId) return onCreated(json.leadId)
+    // A conversa pode ter sido criada mesmo com a falha do envio: oferece abrir.
+    if (json.leadId) setCreatedLeadId(json.leadId)
     throw new Error(json.error ?? 'Não foi possível iniciar a conversa.')
   }
 
@@ -41,6 +44,11 @@ export function NewConversationDialog({
           <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="(71) 99999-0000" className="mt-1 h-9 w-full rounded-lg border border-gray-200 px-2" />
         </label>
         {phone && !valid && <p className="text-xs text-red-600">Telefone inválido.</p>}
+        {createdLeadId && (
+          <button onClick={() => onCreated(createdLeadId)} className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm">
+            Abrir conversa mesmo assim
+          </button>
+        )}
         {valid && <TemplatePicker lead={null} onTokenExpired={onTokenExpired} onSubmit={submit} />}
       </div>
     </div>

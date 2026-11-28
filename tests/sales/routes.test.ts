@@ -7,6 +7,7 @@ const g = vi.hoisted(() => ({
   isAdmin: true,
   send: vi.fn(),
   retry: vi.fn(),
+  templates: vi.fn(),
 }))
 vi.mock('@/lib/supabase/server', () => ({ createAdminClient: () => g.supabase.client, createClient: async () => g.supabase.client }))
 vi.mock('@/lib/admin/require-admin', () => ({
@@ -18,11 +19,13 @@ vi.mock('@/lib/sales/outbound', async (importOriginal) => {
   return { ...actual, sendFromPanel: g.send, retrySend: g.retry }
 })
 vi.mock('@/lib/sales/connection', () => ({ getSalesConnection: async () => ({ wabaId: 'w', token: 't' }) }))
-vi.mock('@/lib/sales/meta', () => ({ listApprovedTemplates: async () => [{ name: 't' }] }))
+vi.mock('@/lib/sales/meta', () => ({ listApprovedTemplates: (...a: unknown[]) => g.templates(...a) }))
 
 import { POST as postMessage } from '@/app/api/admin/sales/messages/route'
 import { POST as postConversation } from '@/app/api/admin/sales/conversations/route'
 import { POST as postUpload } from '@/app/api/admin/sales/uploads/route'
+import { GET as getTemplates } from '@/app/api/admin/sales/templates/route'
+import { MetaApiError } from '@/lib/meta/graph'
 import { GET as getMedia } from '@/app/api/admin/sales/media/[id]/route'
 
 const json = (url: string, body: unknown) => new NextRequest(url, { method: 'POST', body: JSON.stringify(body) })
@@ -31,6 +34,7 @@ beforeEach(() => {
   g.isAdmin = true
   g.send.mockReset()
   g.retry.mockReset()
+  g.templates.mockReset().mockResolvedValue([{ name: 't' }])
   g.supabase = createSupabaseMock()
 })
 
@@ -92,5 +96,25 @@ describe('GET /media/[id]', () => {
   it('404 sem mídia', async () => {
     g.supabase = createSupabaseMock({ sales_messages: { select: { data: { media_path: null } } } })
     expect((await getMedia(new NextRequest('http://x'), { params: Promise.resolve({ id: 'm1' }) })).status).toBe(404)
+  })
+})
+
+describe('GET /templates', () => {
+  it('lista os templates', async () => {
+    const res = await getTemplates()
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ templates: [{ name: 't' }] })
+  })
+  it('marca tokenExpired no 502 quando a Meta devolve erro 190', async () => {
+    g.templates.mockRejectedValue(new MetaApiError('token expirado', 190, null, 401))
+    const res = await getTemplates()
+    expect(res.status).toBe(502)
+    expect((await res.json()).tokenExpired).toBe(true)
+  })
+  it('tokenExpired false em outras falhas', async () => {
+    g.templates.mockRejectedValue(new Error('boom'))
+    const res = await getTemplates()
+    expect(res.status).toBe(502)
+    expect((await res.json()).tokenExpired).toBe(false)
   })
 })

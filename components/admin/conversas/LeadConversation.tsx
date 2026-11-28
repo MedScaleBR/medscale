@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, PanelRight } from 'lucide-react'
+import { ArrowLeft, PanelRight, X } from 'lucide-react'
 import { createClient } from '@/lib/supabase/client'
 import { leadDisplayName } from '@/lib/sales/rules'
 import type { Lead, Message } from './types'
@@ -41,9 +41,11 @@ export function LeadConversation({
       })
 
     const channel = supabase
-      .channel(`sales-messages-${lead.id}`)
+      .channel(`sales-messages-${lead.id}-${crypto.randomUUID()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sales_messages', filter: `lead_id=eq.${lead.id}` }, (payload) => {
         const msg = payload.new as Message
+        // DELETE não traz `new`: ignora para não acrescentar mensagem vazia.
+        if (!msg?.id) return
         setMessages((prev) => {
           const i = prev.findIndex((m) => m.id === msg.id)
           if (i === -1) return [...prev, msg]
@@ -73,7 +75,7 @@ export function LeadConversation({
 
   return (
     <div className="flex min-h-0 flex-1">
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className={`${panelOpen ? 'hidden lg:flex' : 'flex'} min-w-0 flex-1 flex-col`}>
         <div className="flex items-center gap-2 border-b border-gray-200 px-3 py-2">
           <button onClick={onBack} className="rounded p-1 md:hidden" aria-label="Voltar para a lista">
             <ArrowLeft className="h-5 w-5" aria-hidden />
@@ -100,7 +102,13 @@ export function LeadConversation({
         </div>
         <Composer lead={lead} onTokenExpired={onTokenExpired} />
       </div>
-      <aside className={`${panelOpen ? 'flex' : 'hidden'} w-full max-w-[320px] flex-col border-l border-gray-200 lg:flex`}>
+      <aside className={`${panelOpen ? 'flex' : 'hidden'} w-full flex-col border-l border-gray-200 lg:flex lg:max-w-[320px]`}>
+        <div className="flex items-center justify-between border-b border-gray-200 px-3 py-2 lg:hidden">
+          <span className="text-sm font-medium text-gray-900">Dados do lead</span>
+          <button onClick={() => setPanelOpen(false)} className="rounded p-1" aria-label="Fechar dados do lead">
+            <X className="h-5 w-5" aria-hidden />
+          </button>
+        </div>
         <LeadPanel lead={lead} onChange={onLeadChange} />
       </aside>
     </div>

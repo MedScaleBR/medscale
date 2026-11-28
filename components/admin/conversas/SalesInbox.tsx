@@ -42,7 +42,7 @@ export function SalesInbox({
   useEffect(() => {
     const supabase = createClient()
     const channel = supabase
-      .channel('sales-leads')
+      .channel(`sales-leads-${crypto.randomUUID()}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sales_leads' }, (payload) => {
         if (payload.eventType === 'DELETE') {
           setLeads((prev) => prev.filter((l) => l.id !== (payload.old as Lead).id))

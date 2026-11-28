@@ -13,11 +13,18 @@ export function LeadPanel({ lead, onChange }: { lead: Lead; onChange: (lead: Lea
   const [notes, setNotes] = useState(lead.notes ?? '')
   const [saved, setSaved] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Últimos valores, para gravar ao sair mesmo com o debounce pendente.
+  const latest = useRef({ notes: lead.notes ?? '', saved: lead.notes ?? '', leadId: lead.id })
+  useEffect(() => {
+    latest.current.notes = notes
+    latest.current.leadId = lead.id
+  }, [notes, lead.id])
 
   const save = async (patch: Partial<Pick<Lead, 'display_name' | 'notes' | 'stage'>>) => {
     setSaved('saving')
     const { data, error } = await createClient().from('sales_leads').update(patch).eq('id', lead.id).select('*').single()
     if (error || !data) return setSaved('error')
+    latest.current.saved = data.notes ?? ''
     onChange(data)
     setSaved('saved')
   }
@@ -32,6 +39,21 @@ export function LeadPanel({ lead, onChange }: { lead: Lead; onChange: (lead: Lea
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notes])
+
+  // Ao sair da conversa (o painel é remontado por lead), grava o que ficou pendente.
+  useEffect(() => {
+    const ref = latest
+    return () => {
+      const { notes: n, saved, leadId } = ref.current
+      if (n === saved) return
+      createClient().from('sales_leads').update({ notes: n || null }).eq('id', leadId).then(() => {})
+    }
+  }, [])
+
+  const flushNotes = () => {
+    if (timer.current) clearTimeout(timer.current)
+    if (notes !== latest.current.saved) save({ notes: notes || null })
+  }
 
   return (
     <div className="space-y-4 overflow-y-auto p-4 text-sm">
@@ -68,6 +90,7 @@ export function LeadPanel({ lead, onChange }: { lead: Lead; onChange: (lead: Lea
         <textarea
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
+          onBlur={flushNotes}
           rows={8}
           className="mt-1 w-full rounded-lg border border-gray-200 p-2"
         />
