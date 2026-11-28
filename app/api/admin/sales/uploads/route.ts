@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
   const leadId = typeof body?.leadId === 'string' ? body.leadId : null
   const mime = typeof body?.mime === 'string' ? body.mime : ''
   const size = Number(body?.size)
-  if (!leadId || !Number.isFinite(size)) return NextResponse.json({ error: 'Arquivo inválido.' }, { status: 400 })
+  if (!leadId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(leadId) || !Number.isFinite(size)) return NextResponse.json({ error: 'Arquivo inválido.' }, { status: 400 })
 
   const check = validateOutboundMedia(mime, size)
   if (!check.ok) return NextResponse.json({ error: check.error }, { status: 400 })

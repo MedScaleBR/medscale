@@ -68,14 +68,17 @@ describe('POST /conversations', () => {
 
 describe('POST /uploads', () => {
   it('recusa formato e tamanho fora da regra', async () => {
-    expect((await postUpload(json('http://x', { leadId: 'l1', filename: 'a.webm', mime: 'audio/webm', size: 10 }))).status).toBe(400)
-    expect((await postUpload(json('http://x', { leadId: 'l1', filename: 'a.png', mime: 'image/png', size: 6 * 1024 * 1024 }))).status).toBe(400)
+    expect((await postUpload(json('http://x', { leadId: '11111111-1111-4111-8111-111111111111', filename: 'a.webm', mime: 'audio/webm', size: 10 }))).status).toBe(400)
+    expect((await postUpload(json('http://x', { leadId: '11111111-1111-4111-8111-111111111111', filename: 'a.png', mime: 'image/png', size: 6 * 1024 * 1024 }))).status).toBe(400)
+  })
+  it('recusa leadId que não é UUID', async () => {
+    expect((await postUpload(json('http://x', { leadId: '../x', filename: 'a.pdf', mime: 'application/pdf', size: 10 }))).status).toBe(400)
   })
   it('gera URL assinada num caminho do lead', async () => {
-    const res = await postUpload(json('http://x', { leadId: 'l1', filename: 'proposta.pdf', mime: 'application/pdf', size: 1000 }))
+    const res = await postUpload(json('http://x', { leadId: '11111111-1111-4111-8111-111111111111', filename: 'proposta.pdf', mime: 'application/pdf', size: 1000 }))
     expect(res.status).toBe(200)
     const path = g.supabase.storage.createSignedUploadUrl.mock.calls[0][0] as string
-    expect(path).toMatch(/^l1\/[0-9a-f-]{36}\.pdf$/)
+    expect(path).toMatch(/^11111111-1111-4111-8111-111111111111\/[0-9a-f-]{36}\.pdf$/)
   })
 })
 

@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/nextjs'
 import { createAdminClient } from '@/lib/supabase/server'
 import { MetaApiError } from '@/lib/meta/graph'
 import type { SalesMessageType } from '@/types/database'
@@ -18,6 +19,8 @@ export type OutboundRequest =
 export type SendResult =
   | { ok: true; messageId: string }
   | { ok: false; status: number; error: string; tokenExpired?: boolean; messageId?: string }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const str = (v: unknown) => (typeof v === 'string' ? v : null)
 
@@ -58,7 +61,15 @@ async function prepare(conn: SalesConnection, leadId: string, request: OutboundR
   }
 
   if (request.type === 'template') {
-    const templates = await listApprovedTemplates(conn.wabaId, conn.token)
+    let templates: Awaited<ReturnType<typeof listApprovedTemplates>>
+    try {
+      templates = await listApprovedTemplates(conn.wabaId, conn.token)
+    } catch (err) {
+      // Falha da Meta ao listar templates (ex.: token expirado) não pode virar 500 genérico.
+      return fail(502, err instanceof Error ? err.message : 'Falha ao consultar templates.', {
+        tokenExpired: err instanceof MetaApiError && err.isTokenExpired,
+      })
+    }
     const t = templates.find((x) => x.name === request.templateName && x.language === request.language)
     if (!t) return fail(400, 'Template não encontrado entre os aprovados.')
     if (!t.supported) return fail(400, `Template ainda não suportado (${t.reason}).`)
@@ -76,7 +87,8 @@ async function prepare(conn: SalesConnection, leadId: string, request: OutboundR
     }
   }
 
-  if (!request.mediaPath.startsWith(`${leadId}/`)) return fail(400, 'Arquivo inválido para esta conversa.')
+  // Caminho estrito (<lead>/<id>.<ext>): impede '..' e outras pastas do bucket.
+  if (!UUID_RE.test(leadId) || !new RegExp(`^${leadId}/[A-Za-z0-9-]+\\.[a-z0-9]+$`, 'i').test(request.mediaPath)) return fail(400, 'Arquivo inválido para esta conversa.')
   const supabase = createAdminClient()
   const { data: blob, error } = await supabase.storage.from(SALES_MEDIA_BUCKET).download(request.mediaPath)
   if (error || !blob) return fail(400, 'Arquivo não encontrado. Envie de novo.')
@@ -94,15 +106,26 @@ async function prepare(conn: SalesConnection, leadId: string, request: OutboundR
   }
 }
 
+function report(what: string, message: string, messageId: string) {
+  Sentry.captureMessage(`sales: enviada na Meta, mas falhou ao atualizar ${what}: ${message}`, {
+    level: 'error',
+    tags: { area: 'sales', flow: 'send' },
+    extra: { messageId },
+  })
+}
+
 async function deliver(p: { conn: SalesConnection; leadId: string; phone: string; messageId: string; prepared: Prepared; now: Date }): Promise<SendResult> {
   const supabase = createAdminClient()
   try {
     const whatsappId = await p.prepared.send(p.conn, p.phone)
-    await supabase.from('sales_messages').update({ whatsapp_id: whatsappId, status: 'enviada', error: null }).eq('id', p.messageId)
-    await supabase
+    // A Meta já aceitou: falha de gravação não vira falha de envio, só vai para o Sentry.
+    const { error: msgErr } = await supabase.from('sales_messages').update({ whatsapp_id: whatsappId, status: 'enviada', error: null }).eq('id', p.messageId)
+    if (msgErr) report('mensagem', msgErr.message, p.messageId)
+    const { error: leadErr } = await supabase
       .from('sales_leads')
       .update({ last_message_at: p.now.toISOString(), last_message_preview: messagePreview(p.prepared.row.type, p.prepared.row.body) })
       .eq('id', p.leadId)
+    if (leadErr) report('lead', leadErr.message, p.messageId)
     return { ok: true, messageId: p.messageId }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Falha no envio.'
@@ -171,6 +194,13 @@ export async function retrySend(p: { messageId: string; userId: string; now?: Da
   const prepared = await prepare(conn, lead.id, request)
   if ('ok' in prepared) return prepared
 
-  await supabase.from('sales_messages').update({ status: 'enviando', error: null, sent_by: p.userId }).eq('id', msg.id)
+  // Reivindica a linha de forma atômica: só um retry concorrente passa.
+  const { data: claimed } = await supabase
+    .from('sales_messages')
+    .update({ status: 'enviando', error: null, sent_by: p.userId })
+    .eq('id', msg.id)
+    .eq('status', 'falhou')
+    .select('id')
+  if (!claimed || claimed.length === 0) return fail(409, 'Esta mensagem já está sendo reenviada.')
   return deliver({ conn, leadId: lead.id, phone: lead.phone, messageId: msg.id, prepared, now })
 }

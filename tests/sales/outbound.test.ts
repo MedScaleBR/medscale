@@ -2,7 +2,11 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createSupabaseMock, filterValue, type SupabaseMock } from '../helpers/supabase-mock'
 import { MetaApiError } from '@/lib/meta/graph'
 
+const sentry = vi.hoisted(() => ({ captureMessage: vi.fn() }))
+vi.mock('@sentry/nextjs', () => sentry)
+
 const g = vi.hoisted(() => ({
+  listError: null as unknown,
   supabase: null as unknown as SupabaseMock,
   conn: { wabaId: 'waba', phoneNumberId: 'pn', token: 'tok' } as Record<string, string> | null,
   sendText: vi.fn(),
@@ -17,16 +21,21 @@ vi.mock('@/lib/sales/meta', () => ({
   sendSalesTemplate: g.sendTemplate,
   uploadSalesMedia: g.upload,
   sendSalesMedia: g.sendMedia,
-  listApprovedTemplates: async () => [
+  listApprovedTemplates: async () => {
+    if (g.listError) throw g.listError
+    return [
     { name: 'medscale_retomar_conversa', language: 'pt_BR', category: 'MARKETING', body: 'Oi, {{1}}!', variableCount: 1, supported: true, reason: null },
     { name: 'com_midia', language: 'pt_BR', category: 'MARKETING', body: 'x', variableCount: 0, supported: false, reason: 'cabeçalho com mídia' },
-  ],
+    ]
+  },
 }))
 
 import { sendFromPanel, retrySend, parseOutboundRequest } from '@/lib/sales/outbound'
 
 const now = new Date('2026-11-28T12:00:00Z')
-const openLead = { id: 'l1', phone: '5571999990000', last_inbound_at: '2026-11-28T10:00:00Z' }
+const L1 = '11111111-1111-4111-8111-111111111111'
+const L2 = '22222222-2222-4222-8222-222222222222'
+const openLead = { id: L1, phone: '5571999990000', last_inbound_at: '2026-11-28T10:00:00Z' }
 const closedLead = { ...openLead, last_inbound_at: '2026-11-26T10:00:00Z' }
 
 function mock(lead: Record<string, unknown> | null, extra: Record<string, unknown> = {}) {
@@ -38,6 +47,7 @@ function mock(lead: Record<string, unknown> | null, extra: Record<string, unknow
 }
 
 beforeEach(() => {
+  sentry.captureMessage.mockReset()
   g.conn = { wabaId: 'waba', phoneNumberId: 'pn', token: 'tok' }
   for (const f of [g.sendText, g.sendTemplate, g.upload, g.sendMedia]) f.mockReset()
   mock(openLead)
@@ -49,8 +59,8 @@ describe('parseOutboundRequest', () => {
     expect(parseOutboundRequest({ type: 'text', body: '   ' })).toBeNull()
     expect(parseOutboundRequest({ type: 'template', templateName: 't', language: 'pt_BR', variables: ['a'] }))
       .toEqual({ type: 'template', templateName: 't', language: 'pt_BR', variables: ['a'] })
-    expect(parseOutboundRequest({ type: 'media', mediaPath: 'l1/x.pdf', mime: 'application/pdf' }))
-      .toEqual({ type: 'media', mediaPath: 'l1/x.pdf', mime: 'application/pdf', filename: null, caption: null })
+    expect(parseOutboundRequest({ type: 'media', mediaPath: `${L1}/x.pdf`, mime: 'application/pdf' }))
+      .toEqual({ type: 'media', mediaPath: `${L1}/x.pdf`, mime: 'application/pdf', filename: null, caption: null })
     expect(parseOutboundRequest({ type: 'outra' })).toBeNull()
   })
 })
@@ -61,7 +71,7 @@ describe('sendFromPanel', () => {
     const r = await sendFromPanel({ leadId: 'l1', request: { type: 'text', body: 'oi' }, userId: 'u1', now })
     expect(r).toEqual({ ok: true, messageId: 'm1' })
     expect(g.supabase.callsTo('sales_messages', 'insert')[0].payload).toMatchObject({
-      lead_id: 'l1', direction: 'out', type: 'text', body: 'oi', status: 'enviando', sent_by: 'u1',
+      lead_id: L1, direction: 'out', type: 'text', body: 'oi', status: 'enviando', sent_by: 'u1',
     })
     expect(g.sendText).toHaveBeenCalledWith({ phoneNumberId: 'pn', token: 'tok', to: '5571999990000', body: 'oi' })
     const upd = g.supabase.callsTo('sales_messages', 'update')[0]
@@ -103,19 +113,25 @@ describe('sendFromPanel', () => {
     g.upload.mockResolvedValue('media-1')
     g.sendMedia.mockResolvedValue('wamid.3')
     const r = await sendFromPanel({
-      leadId: 'l1', userId: 'u1', now,
-      request: { type: 'media', mediaPath: 'l1/abc.pdf', mime: 'application/pdf', filename: 'proposta.pdf', caption: 'Segue' },
+      leadId: L1, userId: 'u1', now,
+      request: { type: 'media', mediaPath: `${L1}/abc.pdf`, mime: 'application/pdf', filename: 'proposta.pdf', caption: 'Segue' },
     })
     expect(r.ok).toBe(true)
     expect(g.sendMedia).toHaveBeenCalledWith(expect.objectContaining({ kind: 'document', mediaId: 'media-1', filename: 'proposta.pdf', caption: 'Segue' }))
-    expect(g.supabase.callsTo('sales_messages', 'insert')[0].payload).toMatchObject({ type: 'document', media_path: 'l1/abc.pdf' })
+    expect(g.supabase.callsTo('sales_messages', 'insert')[0].payload).toMatchObject({ type: 'document', media_path: `${L1}/abc.pdf` })
+  })
+
+  it('caminho com .. para outro lead é recusado', async () => {
+    const r = await sendFromPanel({ leadId: L1, userId: 'u1', now, request: { type: 'media', mediaPath: `${L1}/../${L2}/x.pdf`, mime: 'application/pdf', filename: null, caption: null } })
+    expect(r).toMatchObject({ ok: false, status: 400 })
+    expect(g.supabase.storage.download).not.toHaveBeenCalled()
   })
 
   it('mídia de outro lead ou acima do limite é recusada', async () => {
-    const other = await sendFromPanel({ leadId: 'l1', userId: 'u1', now, request: { type: 'media', mediaPath: 'l2/x.pdf', mime: 'application/pdf', filename: null, caption: null } })
+    const other = await sendFromPanel({ leadId: L1, userId: 'u1', now, request: { type: 'media', mediaPath: `${L2}/x.pdf`, mime: 'application/pdf', filename: null, caption: null } })
     expect(other).toMatchObject({ ok: false, status: 400 })
     g.supabase.storage.download.mockResolvedValue({ data: new Blob([new Uint8Array(6 * 1024 * 1024)]), error: null })
-    const big = await sendFromPanel({ leadId: 'l1', userId: 'u1', now, request: { type: 'media', mediaPath: 'l1/x.png', mime: 'image/png', filename: null, caption: null } })
+    const big = await sendFromPanel({ leadId: L1, userId: 'u1', now, request: { type: 'media', mediaPath: `${L1}/x.png`, mime: 'image/png', filename: null, caption: null } })
     expect(big).toMatchObject({ ok: false, status: 400 })
   })
 
@@ -124,6 +140,25 @@ describe('sendFromPanel', () => {
     const r = await sendFromPanel({ leadId: 'l1', request: { type: 'text', body: 'oi' }, userId: 'u1', now })
     expect(r).toMatchObject({ ok: false, status: 502, tokenExpired: true, messageId: 'm1' })
     expect(g.supabase.callsTo('sales_messages', 'update')[0].payload).toEqual({ status: 'falhou', error: 'Session expired' })
+  })
+
+  it('falha ao listar templates vira 502 com tokenExpired e não grava', async () => {
+    g.listError = new MetaApiError('Session expired', 190, null, 401)
+    const r = await sendFromPanel({ leadId: 'l1', userId: 'u1', now, request: { type: 'template', templateName: 'medscale_retomar_conversa', language: 'pt_BR', variables: ['Ana'] } })
+    g.listError = null
+    expect(r).toMatchObject({ ok: false, status: 502, tokenExpired: true })
+    expect(g.supabase.callsTo('sales_messages', 'insert')).toHaveLength(0)
+  })
+
+  it('erro ao gravar enviada vai ao Sentry mas continua ok', async () => {
+    g.supabase = createSupabaseMock({
+      sales_leads: { select: { data: openLead } },
+      sales_messages: { insert: { data: { id: 'm1' } }, update: { error: { message: 'db fora' } } },
+    })
+    g.sendText.mockResolvedValue('wamid.1')
+    const r = await sendFromPanel({ leadId: 'l1', request: { type: 'text', body: 'oi' }, userId: 'u1', now })
+    expect(r).toEqual({ ok: true, messageId: 'm1' })
+    expect(sentry.captureMessage).toHaveBeenCalledWith(expect.stringContaining('db fora'), expect.objectContaining({ tags: { area: 'sales', flow: 'send' } }))
   })
 
   it('sem número conectado devolve 409', async () => {
@@ -135,7 +170,7 @@ describe('sendFromPanel', () => {
 describe('retrySend', () => {
   it('reenvia a mesma linha que falhou', async () => {
     g.supabase = createSupabaseMock({
-      sales_messages: { select: { data: { id: 'm9', lead_id: 'l1', direction: 'out', status: 'falhou', type: 'text', body: 'oi' } } },
+      sales_messages: { select: { data: { id: 'm9', lead_id: L1, direction: 'out', status: 'falhou', type: 'text', body: 'oi' } }, update: { data: [{ id: 'm9' }] } },
       sales_leads: { select: { data: openLead } },
     })
     g.sendText.mockResolvedValue('wamid.9')
@@ -147,8 +182,17 @@ describe('retrySend', () => {
     expect(filterValue(updates[1], 'eq', 'id')).toBe('m9')
   })
 
+  it('retry concorrente: claim sem linhas devolve 409 sem chamar a Meta', async () => {
+    g.supabase = createSupabaseMock({
+      sales_messages: { select: { data: { id: 'm9', lead_id: L1, direction: 'out', status: 'falhou', type: 'text', body: 'oi' } }, update: { data: [] } },
+      sales_leads: { select: { data: openLead } },
+    })
+    expect(await retrySend({ messageId: 'm9', userId: 'u1', now })).toMatchObject({ ok: false, status: 409 })
+    expect(g.sendText).not.toHaveBeenCalled()
+  })
+
   it('não reenvia mensagem que não falhou', async () => {
-    g.supabase = createSupabaseMock({ sales_messages: { select: { data: { id: 'm9', lead_id: 'l1', direction: 'out', status: 'lida', type: 'text', body: 'oi' } } } })
+    g.supabase = createSupabaseMock({ sales_messages: { select: { data: { id: 'm9', lead_id: L1, direction: 'out', status: 'lida', type: 'text', body: 'oi' } } } })
     expect(await retrySend({ messageId: 'm9', userId: 'u1', now })).toMatchObject({ ok: false, status: 409 })
   })
 })
