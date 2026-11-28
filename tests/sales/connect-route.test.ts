@@ -11,6 +11,7 @@ const g = vi.hoisted(() => ({
   invalidate: vi.fn(),
   existing: null as null | { wabaId: string; phoneNumberId: string; token: string },
   templatesThrow: false,
+  unsubscribeFails: false,
 }))
 
 vi.mock('@/lib/supabase/server', () => ({ createAdminClient: () => g.supabase.client, createClient: async () => g.supabase.client }))
@@ -28,7 +29,10 @@ vi.mock('@/lib/meta/embedded-signup', () => ({
   isEmbeddedSignupConfigured: () => true,
   exchangeEmbeddedSignupCode: () => step('exchange', 'tok'),
   subscribeAppToWaba: () => step('subscribe'),
-  unsubscribeAppFromWaba: () => step('unsubscribe'),
+  unsubscribeAppFromWaba: async () => {
+    await step('unsubscribe')
+    if (g.unsubscribeFails) throw new Error('unsub falhou')
+  },
   registerPhoneNumber: () => step('register'),
   fetchPhoneNumberInfo: () => step('info', { displayPhoneNumber: '+55 71 3000-0000', verifiedName: 'MedScale' }),
   generatePin: () => '654321',
@@ -46,7 +50,11 @@ vi.mock('@/lib/sales/connection', () => ({
 }))
 vi.mock('@sentry/nextjs', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }))
 
+vi.mock('@/lib/sales/meta', () => ({ clearTemplateCache: vi.fn() }))
+
+import * as Sentry from '@sentry/nextjs'
 import { POST, DELETE } from '@/app/api/admin/sales/whatsapp/connect/route'
+import { POST as RECREATE } from '@/app/api/admin/sales/whatsapp/templates/route'
 
 const req = () =>
   new NextRequest('http://localhost/api/admin/sales/whatsapp/connect', {
@@ -62,6 +70,9 @@ beforeEach(() => {
   g.invalidate.mockClear()
   g.existing = null
   g.templatesThrow = false
+  g.unsubscribeFails = false
+  vi.mocked(Sentry.captureMessage).mockClear()
+  vi.mocked(Sentry.captureException).mockClear()
   g.supabase = createSupabaseMock({ bot_config: { select: { data: null } } })
 })
 
@@ -117,6 +128,33 @@ describe('POST connect', () => {
     expect(g.supabase.callsTo('sales_whatsapp_connection', 'update')).toHaveLength(0)
   })
 
+  it('upsert com erro devolve 500 e não desinscreve a WABA antiga', async () => {
+    g.existing = { wabaId: 'old-waba', phoneNumberId: 'old', token: 'old-tok' }
+    g.supabase = createSupabaseMock({
+      bot_config: { select: { data: null } },
+      sales_whatsapp_connection: { upsert: { error: { message: 'db' } } },
+    })
+    expect((await POST(req())).status).toBe(500)
+    expect(g.steps).not.toContain('unsubscribe')
+  })
+
+  it('erro ao marcar templates como criados continua 200 e avisa o Sentry', async () => {
+    g.supabase = createSupabaseMock({
+      bot_config: { select: { data: null } },
+      sales_whatsapp_connection: { update: { error: { message: 'db' } } },
+    })
+    expect((await POST(req())).status).toBe(200)
+    expect(Sentry.captureMessage).toHaveBeenCalled()
+  })
+
+  it('unsubscribe da WABA antiga rejeitado não impede a reconexão', async () => {
+    g.existing = { wabaId: 'old-waba', phoneNumberId: 'old', token: 'old-tok' }
+    g.unsubscribeFails = true
+    expect((await POST(req())).status).toBe(200)
+    expect(g.supabase.callsTo('sales_whatsapp_connection', 'upsert')).toHaveLength(1)
+    expect(Sentry.captureException).toHaveBeenCalled()
+  })
+
   it('falha da Meta não grava nada', async () => {
     g.failOn = 'register'
     expect((await POST(req())).status).toBe(400)
@@ -131,5 +169,16 @@ describe('DELETE connect', () => {
     expect(g.supabase.callsTo('sales_leads')).toHaveLength(0)
     expect(g.supabase.callsTo('sales_messages')).toHaveLength(0)
     expect(g.invalidate).toHaveBeenCalled()
+  })
+})
+
+describe('POST templates (recriar)', () => {
+  it('erro ao gravar templates_seeded_at devolve 500 com ok:false', async () => {
+    g.existing = { wabaId: 'waba-1', phoneNumberId: 'pn-1', token: 'tok' }
+    g.supabase = createSupabaseMock({ sales_whatsapp_connection: { update: { error: { message: 'db' } } } })
+    const res = await RECREATE()
+    expect(res.status).toBe(500)
+    expect((await res.json()).ok).toBe(false)
+    expect(Sentry.captureMessage).toHaveBeenCalled()
   })
 })

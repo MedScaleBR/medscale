@@ -51,13 +51,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: err instanceof Error ? err.message : 'Falha ao conectar com a Meta.' }, { status: 400 })
   }
 
-  // Reconexão com outra WABA: desinscreve o app da antiga (best-effort), pois o token dela seria perdido.
+  // Conexão anterior, lida antes do upsert que a sobrescreve.
   const previous = await getSalesConnection().catch(() => null)
-  if (previous && previous.wabaId !== waba_id) {
-    await unsubscribeAppFromWaba(previous.wabaId, previous.token).catch((err) =>
-      Sentry.captureException(err, { tags: { area: 'sales', flow: 'connect' } })
-    )
-  }
 
   const { error } = await admin.from('sales_whatsapp_connection').upsert(
     {
@@ -76,6 +71,13 @@ export async function POST(req: NextRequest) {
   )
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
   invalidateSalesConnectionCache()
+
+  // Reconexão com outra WABA: só depois de gravar, desinscreve o app da antiga (best-effort).
+  if (previous && previous.wabaId !== waba_id) {
+    await unsubscribeAppFromWaba(previous.wabaId, previous.token).catch((err) =>
+      Sentry.captureException(err, { tags: { area: 'sales', flow: 'connect' } })
+    )
+  }
 
   // A conexão já está salva: falha nos templates nunca vira 500.
   let failed: { name: string; error: string }[] = []
