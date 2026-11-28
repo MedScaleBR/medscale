@@ -59,19 +59,19 @@ export interface PanelTemplate {
   reason: string | null
 }
 
-const VAR = /\{\{\s*([^}]+?)\s*\}\}/g
+// Regex nova a cada uso: uma regex global compartilhada guarda lastIndex entre chamadas.
+const varRegex = () => /\{\{\s*([^}]+?)\s*\}\}/g
 
 function unsupportedReason(t: MetaTemplate, body: string): string | null {
   for (const c of t.components) {
     const type = c.type.toUpperCase()
     if (type === 'HEADER') {
       if ((c.format ?? 'TEXT').toUpperCase() !== 'TEXT') return 'cabeçalho com mídia'
-      if (c.text && VAR.test(c.text)) return 'cabeçalho com variável'
+      if (c.text && /\{\{/.test(c.text)) return 'cabeçalho com variável'
     }
     if (type === 'BUTTONS' && c.buttons?.some((b) => b.url?.includes('{{'))) return 'botão com variável'
   }
-  VAR.lastIndex = 0
-  for (const m of body.matchAll(VAR)) {
+  for (const m of body.matchAll(varRegex())) {
     if (!/^\d+$/.test(m[1])) return 'variável nomeada'
   }
   return null
@@ -80,7 +80,7 @@ function unsupportedReason(t: MetaTemplate, body: string): string | null {
 /** Converte o template da Meta no formato que o painel usa. */
 export function toPanelTemplate(t: MetaTemplate): PanelTemplate {
   const body = t.components.find((c) => c.type.toUpperCase() === 'BODY')?.text ?? ''
-  const numbers = [...body.matchAll(VAR)].map((m) => Number(m[1])).filter((n) => Number.isInteger(n))
+  const numbers = [...body.matchAll(varRegex())].map((m) => Number(m[1])).filter((n) => Number.isInteger(n))
   const reason = unsupportedReason(t, body)
   return {
     name: t.name,

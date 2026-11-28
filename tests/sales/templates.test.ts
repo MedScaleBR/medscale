@@ -86,3 +86,33 @@ describe('templates no painel', () => {
     expect(renderTemplate('Olá, {{1}}! {{2}} e {{1}}', ['Ana', 'B'])).toBe('Olá, Ana! B e Ana')
   })
 })
+
+describe('regex de variáveis sem estado', () => {
+  it('uma chamada com variável no cabeçalho não afeta a contagem da seguinte', () => {
+    const unsupported = toPanelTemplate({
+      name: 'x', language: 'pt_BR', status: 'APPROVED', category: 'MARKETING',
+      components: [{ type: 'HEADER', format: 'TEXT', text: 'Oi {{1}}' }, { type: 'BODY', text: 'Olá {{1}}' }],
+    })
+    expect(unsupported.supported).toBe(false)
+    const next = toPanelTemplate({
+      name: 'y', language: 'pt_BR', status: 'APPROVED', category: 'UTILITY',
+      components: [{ type: 'BODY', text: 'Olá {{1}} {{2}}' }],
+    })
+    expect(next.variableCount).toBe(2)
+    expect(next.supported).toBe(true)
+  })
+})
+
+describe('regex de variáveis sem estado: contagem após cabeçalho', () => {
+  it('o cabeçalho com variável não pode fazer a próxima contagem perder a primeira variável', () => {
+    toPanelTemplate({
+      name: 'x', language: 'pt_BR', status: 'APPROVED', category: 'MARKETING',
+      components: [{ type: 'HEADER', format: 'TEXT', text: 'Oi {{1}}' }, { type: 'BODY', text: 'Olá {{1}}' }],
+    })
+    const single = toPanelTemplate({
+      name: 'y', language: 'pt_BR', status: 'APPROVED', category: 'UTILITY',
+      components: [{ type: 'BODY', text: 'Oi {{1}}' }],
+    })
+    expect(single.variableCount).toBe(1)
+  })
+})
