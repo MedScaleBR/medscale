@@ -8,7 +8,7 @@ import { graphFetch, MetaApiError } from './graph'
 export interface WhatsAppTemplateSpec {
   name: string
   language: string
-  category: 'UTILITY'
+  category: 'UTILITY' | 'MARKETING'
   body: string
   example: string[]
   quickReply?: string
@@ -60,7 +60,11 @@ export interface EnsureTemplatesResult {
  * sem duplicar. Nunca lança — falha de um template não impede os outros, e o
  * chamador decide o que fazer com `failed`.
  */
-export async function ensureWhatsAppTemplates(wabaId: string, token: string): Promise<EnsureTemplatesResult> {
+export async function ensureWhatsAppTemplates(
+  wabaId: string,
+  token: string,
+  templates: WhatsAppTemplateSpec[] = WHATSAPP_TEMPLATES
+): Promise<EnsureTemplatesResult> {
   const result: EnsureTemplatesResult = { created: [], existing: [], failed: [] }
 
   let present: Set<string>
@@ -72,10 +76,10 @@ export async function ensureWhatsAppTemplates(wabaId: string, token: string): Pr
     present = new Set((data.data ?? []).map((t) => `${t.name}:${t.language}`))
   } catch (err) {
     const error = err instanceof MetaApiError ? err.message : String(err)
-    return { ...result, failed: WHATSAPP_TEMPLATES.map((t) => ({ name: t.name, error })) }
+    return { ...result, failed: templates.map((t) => ({ name: t.name, error })) }
   }
 
-  for (const t of WHATSAPP_TEMPLATES) {
+  for (const t of templates) {
     if (present.has(`${t.name}:${t.language}`)) {
       result.existing.push(t.name)
       continue

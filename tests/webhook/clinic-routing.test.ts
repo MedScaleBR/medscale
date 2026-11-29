@@ -53,6 +53,8 @@ vi.mock('@/lib/rate-limit/webhook', () => ({
 }))
 vi.mock('@/lib/whatsapp/confirm-appointment', () => ({ confirmReminderAppointment: g.confirmReminderAppointment }))
 
+vi.mock('@/lib/sales/connection', () => ({ getSalesPhoneNumberId: async () => 'pn-vendas' }))
+
 import { POST } from '@/app/api/whatsapp/webhook/route'
 
 const SECRET = 'global-app-secret'
