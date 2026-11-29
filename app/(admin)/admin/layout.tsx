@@ -1,3 +1,4 @@
+import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
 import Image from 'next/image'
@@ -6,6 +7,14 @@ import { LogoutButton } from '@/components/auth/LogoutButton'
 import { AdminNav } from '@/components/admin/AdminNav'
 import { initialsFrom } from '@/lib/admin/format'
 import { getNavCounts } from '@/lib/admin/nav-counts'
+
+// O app salvo na tela de início (push das conversas comerciais) é só do
+// admin: o manifest não existe nas páginas das clínicas.
+export const metadata: Metadata = {
+  manifest: '/admin.webmanifest',
+  appleWebApp: { capable: true, title: 'MedScale Admin', statusBarStyle: 'default' },
+  icons: { apple: '/admin-icon-192.png' },
+}
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const supabase = await createClient()

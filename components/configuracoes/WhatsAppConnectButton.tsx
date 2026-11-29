@@ -15,6 +15,12 @@ interface Props {
   isConfigured: boolean
   appId: string
   configId: string
+  /** rota que recebe { code, waba_id, phone_number_id } — padrão: fluxo da Clara */
+  endpoint?: string
+  /** para onde ir depois de conectar */
+  successHref?: string
+  /** false = só número novo na Cloud API (sem opção de app do WhatsApp Business) */
+  allowCoexistence?: boolean
 }
 
 // A Meta não deixa desregistrar pela API um número em Coexistence: o nosso
@@ -26,7 +32,17 @@ const INSTRUCAO_DESCONEXAO_COEXISTENCE =
 // qualquer um registra, e o forjador passaria waba_id/phone_number_id nossos.
 const ORIGENS_META = ['https://www.facebook.com', 'https://web.facebook.com']
 
-export function WhatsAppConnectButton({ isConnected, isCoexistence, whatsappNumber, isConfigured, appId, configId }: Props) {
+export function WhatsAppConnectButton({
+  isConnected,
+  isCoexistence,
+  whatsappNumber,
+  isConfigured,
+  appId,
+  configId,
+  endpoint = '/api/whatsapp/embedded-signup',
+  successHref = '/configuracoes?whatsapp=connected',
+  allowCoexistence = true,
+}: Props) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const sessionInfo = useRef<{ waba_id?: string; phone_number_id?: string; coexistence?: boolean }>({})
@@ -111,7 +127,7 @@ export function WhatsAppConnectButton({ isConnected, isCoexistence, whatsappNumb
         setLoading(false)
         return
       }
-      const res = await fetch('/api/whatsapp/embedded-signup', {
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code, waba_id, phone_number_id, coexistence }),
@@ -124,8 +140,7 @@ export function WhatsAppConnectButton({ isConnected, isCoexistence, whatsappNumb
       }
       // Navegação de página inteira: precisa recarregar os dados do servidor
       // (workspace.whatsappNumber, whatsappConnected) que vêm por props do page.tsx.
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-      window.location.href = '/configuracoes?whatsapp=connected'
+      window.location.href = successHref
     }
     try {
       window.FB.login(
@@ -146,7 +161,9 @@ export function WhatsAppConnectButton({ isConnected, isCoexistence, whatsappNumb
           // usa no app do WhatsApp Business em vez de ser obrigado a migrar para
           // um número novo. Sem isso a tela de seleção de WABA nunca oferece a
           // opção "conectar conta existente do WhatsApp Business app".
-          extras: { sessionInfoVersion: '3', featureType: 'whatsapp_business_app_onboarding' },
+          extras: allowCoexistence
+            ? { sessionInfoVersion: '3', featureType: 'whatsapp_business_app_onboarding' }
+            : { sessionInfoVersion: '3' },
         }
       )
     } catch (err) {

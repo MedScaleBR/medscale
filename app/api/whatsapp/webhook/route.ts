@@ -15,6 +15,8 @@ import { notifyOutsourcedIssue } from '@/lib/outsourced/notify'
 import { parseIncomingMedia, receiveInsuranceCard } from '@/lib/bot/insurance-card'
 import { receiveVoiceMessage, voiceTranscriptMessage, VOICE_TOO_LONG_REPLY } from '@/lib/bot/voice-message'
 import { parseProfileName } from '@/lib/whatsapp/profile-name'
+import { getSalesPhoneNumberId } from '@/lib/sales/connection'
+import { handleSalesWebhook } from '@/lib/sales/webhook'
 import type { ClinicSenderMatch } from '@/lib/outsourced/config'
 
 // Valida a assinatura HMAC enviada pela Meta para garantir que o payload
@@ -53,10 +55,29 @@ export async function POST(req: NextRequest) {
   // para o agente financeiro) — não adianta procurar bot_config pra ele.
   const isFinanceNumber = Boolean(phoneNumberId && phoneNumberId === process.env.FINANCE_PHONE_NUMBER_ID)
 
+  // Número comercial da MedScale (leads, /admin/conversas). Não é de nenhuma
+  // account e nunca passa pela Clara: o desvio acontece logo após a assinatura.
+  // Falha na consulta não pode virar "não é comercial" (a mensagem cairia no
+  // fluxo da Clara e seria descartada como account_not_found): guarda o erro,
+  // mas ainda consulta bot_config — um número não pode ser da Clara e comercial
+  // ao mesmo tempo, então com bot_config o fluxo da clínica segue normal. Só sem
+  // botConn responde 500 (depois da assinatura), para a Meta reentregar.
+  let salesLookupFailed = false
+  let salesPhoneNumberId: string | null = null
+  if (phoneNumberId && !isFinanceNumber) {
+    try {
+      salesPhoneNumberId = await getSalesPhoneNumberId()
+    } catch (err) {
+      console.error('[whatsapp webhook] sales phone_number_id lookup failed', err)
+      salesLookupFailed = true
+    }
+  }
+  let isSalesNumber = Boolean(salesPhoneNumberId && phoneNumberId === salesPhoneNumberId)
+
   // Encontrar a account pelo phone_number_id (a conexão WhatsApp da Clara vive
   // em bot_config, uma por account).
   const { data: botConn } =
-    phoneNumberId && !isFinanceNumber
+    phoneNumberId && !isFinanceNumber && !isSalesNumber
       ? await supabase
           .from('bot_config')
           .select('account_id, phone_number_id, meta_token')
@@ -85,6 +106,27 @@ export async function POST(req: NextRequest) {
       hasSignatureHeader: Boolean(signature),
     })
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
+  }
+
+  if (salesLookupFailed && !isFinanceNumber && !botConn) {
+    return NextResponse.json({ error: 'sales lookup failed' }, { status: 500 })
+  }
+
+  // Sem account para o número: antes de qualquer coisa da Clara (echo,
+  // webhook_logs, account_not_found), confere o número comercial sem cache —
+  // o cache de 60 s pode ter guardado "não conectado" logo antes da conexão.
+  if (phoneNumberId && !isFinanceNumber && !isSalesNumber && !botConn) {
+    try {
+      isSalesNumber = phoneNumberId === (await getSalesPhoneNumberId({ fresh: true }))
+    } catch (err) {
+      console.error('[whatsapp webhook] sales phone_number_id recheck failed', err)
+      return NextResponse.json({ error: 'sales lookup failed' }, { status: 500 })
+    }
+  }
+
+  if (isSalesNumber) {
+    after(() => handleSalesWebhook(value ?? {}))
+    return NextResponse.json({ status: 'ok' })
   }
 
   // Coexistência: a secretária respondeu o paciente pelo app do WhatsApp

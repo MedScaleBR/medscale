@@ -7,6 +7,7 @@ const g = vi.hoisted(() => ({
   session: { userId: 'u1', accountId: 'acc1', workspaceId: 'w1', role: 'owner', modules: [] },
   steps: [] as string[],
   failOn: null as string | null,
+  salesPn: null as string | null | Error,
   templatesResult: { created: [], existing: [], failed: [] } as {
     created: string[]
     existing: string[]
@@ -22,6 +23,12 @@ vi.mock('@/lib/session/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/session/api')>()
   return { ...actual, requireWorkspaceSession: async () => ({ session: g.session }) }
 })
+vi.mock('@/lib/sales/connection', () => ({
+  getSalesPhoneNumberId: async () => {
+    if (g.salesPn instanceof Error) throw g.salesPn
+    return g.salesPn
+  },
+}))
 vi.mock('@/lib/crypto', () => ({ encryptToken: (t: string) => `enc:${t}`, decryptToken: (t: string) => t }))
 vi.mock('@/lib/bot/config', () => ({ invalidateBotConfigCache: vi.fn() }))
 vi.mock('@/lib/analytics/posthog-server', () => ({ trackBotWizardCompleted: vi.fn() }))
@@ -62,6 +69,7 @@ const req = (body: Record<string, unknown> = { code: 'c1', waba_id: 'waba-1', ph
 beforeEach(() => {
   g.steps = []
   g.failOn = null
+  g.salesPn = null
   g.templatesResult = { created: [], existing: [], failed: [] }
   g.session = { userId: 'u1', accountId: 'acc1', workspaceId: 'w1', role: 'owner', modules: [] }
   g.supabase = createSupabaseMock({
@@ -70,6 +78,20 @@ beforeEach(() => {
 })
 
 describe('POST /api/whatsapp/embedded-signup', () => {
+  it('recusa o número comercial da MedScale', async () => {
+    g.salesPn = 'pn-1'
+    const res = await POST(req())
+    expect(res.status).toBe(409)
+    expect(g.supabase.callsTo('bot_config', 'upsert')).toHaveLength(0)
+  })
+
+  it('sem conseguir consultar o número comercial, falha fechado', async () => {
+    g.salesPn = new Error('db fora')
+    const res = await POST(req())
+    expect(res.status).toBe(500)
+    expect(g.supabase.callsTo('bot_config', 'upsert')).toHaveLength(0)
+  })
+
   it('executa os quatro passos da Meta na ordem e salva a conexão ativa', async () => {
     const res = await POST(req())
 
