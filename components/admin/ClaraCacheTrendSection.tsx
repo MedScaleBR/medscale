@@ -147,13 +147,15 @@ export function ClaraCacheTrendSection({ trend }: { trend: ClaraCacheTrend }) {
             </p>
           )}
 
-          <div className="overflow-x-auto border-t border-[var(--navy-06)]">
-            <ul className="min-w-[520px] divide-y divide-[var(--navy-06)]" aria-label="Custo por resposta por dia">
+          {/* Sem largura mínima: no celular a lista rolava para o lado e a data
+              sumia da tela. Lá a contagem de respostas desce para baixo do valor. */}
+          <div className="border-t border-[var(--navy-06)]">
+            <ul className="divide-y divide-[var(--navy-06)]" aria-label="Custo por resposta por dia">
               {newestFirst.map((day) => {
                 const label = `${formatDay(day.date)}: ${formatBRL(day.perResponse)} por resposta, ${day.responses} respostas em ${day.conversations} conversas, ${day.withCache ? 'com' : 'sem'} cache`
                 return (
-                  <li key={day.date} className="flex items-center gap-4 px-5 py-2" title={label}>
-                    <span className="w-20 shrink-0 text-xs whitespace-nowrap text-gray-500">{formatDay(day.date)}</span>
+                  <li key={day.date} className="flex items-center gap-3 px-4 py-2 sm:gap-4 sm:px-5" title={label}>
+                    <span className="w-[4.5rem] shrink-0 text-xs whitespace-nowrap text-gray-500 sm:w-20">{formatDay(day.date)}</span>
                     <div className="flex h-3 min-w-0 flex-1" role="img" aria-label={label}>
                       {maxPerResponse > 0 && (
                         <span
@@ -162,12 +164,14 @@ export function ClaraCacheTrendSection({ trend }: { trend: ClaraCacheTrend }) {
                         />
                       )}
                     </div>
-                    <span className="w-20 shrink-0 text-right text-sm whitespace-nowrap text-gray-900">
-                      {formatBRL(day.perResponse)}
-                    </span>
-                    <span className="w-24 shrink-0 text-right text-xs whitespace-nowrap text-gray-400">
-                      {day.responses} {day.responses === 1 ? 'resposta' : 'respostas'}
-                    </span>
+                    <div className="flex shrink-0 flex-col items-end sm:flex-row sm:items-center sm:gap-4">
+                      <span className="text-right text-sm whitespace-nowrap text-gray-900 sm:w-20">
+                        {formatBRL(day.perResponse)}
+                      </span>
+                      <span className="text-right text-xs whitespace-nowrap text-gray-400 sm:w-24">
+                        {day.responses} {day.responses === 1 ? 'resposta' : 'respostas'}
+                      </span>
+                    </div>
                   </li>
                 )
               })}
