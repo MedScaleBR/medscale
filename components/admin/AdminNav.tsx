@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
@@ -69,14 +70,30 @@ function countLabel(item: AdminNavItem, counts: AdminNavCounts): string | null {
 
 export function AdminNav({ counts }: { counts: AdminNavCounts }) {
   const pathname = usePathname()
+  const navRef = useRef<HTMLElement>(null)
+
+  // No celular a lista rola: traz o item ativo para a vista ao trocar de página.
+  useEffect(() => {
+    const nav = navRef.current
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!nav || !active || nav.scrollWidth <= nav.clientWidth) return
+    nav.scrollLeft = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2
+  }, [pathname])
 
   return (
-    <nav aria-label="Navegação do admin" className="flex min-w-0 items-center gap-1">
+    // No celular a nav ocupa uma linha própria e rola na horizontal; os
+    // rótulos voltam porque há espaço. Entre md e lg ela divide a linha com a
+    // marca e a conta, então fica só com ícones.
+    <nav
+      ref={navRef}
+      aria-label="Navegação do admin"
+      className="relative flex h-full min-w-0 items-center gap-1 overflow-x-auto px-4 [scrollbar-width:none] md:overflow-visible md:px-0 [&::-webkit-scrollbar]:hidden"
+    >
       {ITEMS.map((item) => {
         const Icon = item.icon
         const active = isActive(pathname, item)
         const extra = countLabel(item, counts)
-        // Abaixo de lg o rótulo some e o link fica só com ícone: o nome segue
+        // Entre md e lg o rótulo some e o link fica só com ícone: o nome segue
         // no aria-label e no title.
         return (
           <Link
@@ -86,12 +103,12 @@ export function AdminNav({ counts }: { counts: AdminNavCounts }) {
             aria-label={extra ? `${item.label}, ${extra}` : item.label}
             title={item.label}
             className={cn(
-              'flex h-8 items-center gap-2 rounded-[10px] px-2.5 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--cyan)] xl:px-3',
+              'flex h-8 shrink-0 items-center gap-2 rounded-[10px] px-2.5 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--cyan)] xl:px-3',
               active ? 'bg-white/10 text-white' : 'text-[var(--w70)] hover:bg-white/10 hover:text-white',
             )}
           >
             <Icon className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden="true" />
-            <span className="hidden lg:inline">{item.label}</span>
+            <span className="md:hidden lg:inline">{item.label}</span>
             {item.href === '/admin/tasks' && <CountPill count={counts.overdueTasks} tone="overdue" />}
             {item.href === '/admin/feedback' && <CountPill count={counts.unreadFeedback} tone="info" />}
             {item.href === '/admin/conversas' && <CountPill count={counts.unreadConversations} tone="overdue" />}
