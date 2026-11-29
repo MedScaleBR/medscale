@@ -157,6 +157,7 @@ describe('número comercial no webhook', () => {
 
   it('erro ao consultar o número comercial: 500 (a Meta reentrega) e nada mais roda', async () => {
     s.cached = new Error('db fora')
+    g.supabase = createSupabaseMock({ bot_config: { select: { data: null } } })
     const res = await post({ contacts: [], messages: [{ id: 'w1', from: '5571999990000', type: 'text', text: { body: 'oi' } }] })
     expect(res.status).toBe(500)
     for (const fn of g.afterCallbacks) await fn()
@@ -164,8 +165,29 @@ describe('número comercial no webhook', () => {
     expect(s.handleSalesWebhook).not.toHaveBeenCalled()
     expect(g.processIncomingMessage).not.toHaveBeenCalled()
     expect(g.recordBusinessEcho).not.toHaveBeenCalled()
-    expect(g.supabase.callsTo('bot_config')).toHaveLength(0)
+    expect(g.checkRateLimit).not.toHaveBeenCalled()
     expect(g.supabase.callsTo('webhook_logs')).toHaveLength(0)
+  })
+
+  it('erro na consulta comercial mas número é da clínica (bot_config existe): fluxo normal da Clara segue', async () => {
+    s.cached = new Error('tabela sales_whatsapp_connection fora do schema cache')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    g.supabase = createSupabaseMock({
+      webhook_logs: { insert: { data: { id: 'log-1' } } },
+      bot_config: { select: { data: { account_id: 'acc1', phone_number_id: 'pn-vendas', meta_token: 'enc:tok' } } },
+    })
+    g.resolveClinicSender.mockReset().mockResolvedValue({ kind: 'none' })
+    g.parseReferral.mockReset().mockReturnValue(null)
+    g.recordAttribution.mockReset().mockResolvedValue(undefined)
+    g.checkRateLimit.mockReset().mockResolvedValue({ allowed: true, shouldNotify: false })
+    g.confirmReminderAppointment.mockReset().mockResolvedValue({ handled: false, reply: null })
+    g.processIncomingMessage = vi.fn(async () => undefined)
+    const res = await post({ contacts: [], messages: [{ id: 'w1', from: '5571988887777', type: 'text', text: { body: 'Oi' } }] })
+    expect(res.status).toBe(200)
+    for (const fn of g.afterCallbacks) await fn()
+    expect(g.processIncomingMessage).toHaveBeenCalledWith(expect.objectContaining({ accountId: 'acc1', message: 'Oi' }))
+    expect(s.handleSalesWebhook).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
   })
 
   it('erro no recheck fresco também devolve 500 sem rodar nada da Clara', async () => {

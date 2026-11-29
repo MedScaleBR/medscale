@@ -58,8 +58,10 @@ export async function POST(req: NextRequest) {
   // Número comercial da MedScale (leads, /admin/conversas). Não é de nenhuma
   // account e nunca passa pela Clara: o desvio acontece logo após a assinatura.
   // Falha na consulta não pode virar "não é comercial" (a mensagem cairia no
-  // fluxo da Clara e seria descartada como account_not_found): guarda o erro
-  // e responde 500 depois da assinatura, para a Meta reentregar.
+  // fluxo da Clara e seria descartada como account_not_found): guarda o erro,
+  // mas ainda consulta bot_config — um número não pode ser da Clara e comercial
+  // ao mesmo tempo, então com bot_config o fluxo da clínica segue normal. Só sem
+  // botConn responde 500 (depois da assinatura), para a Meta reentregar.
   let salesLookupFailed = false
   let salesPhoneNumberId: string | null = null
   if (phoneNumberId && !isFinanceNumber) {
@@ -75,7 +77,7 @@ export async function POST(req: NextRequest) {
   // Encontrar a account pelo phone_number_id (a conexão WhatsApp da Clara vive
   // em bot_config, uma por account).
   const { data: botConn } =
-    phoneNumberId && !isFinanceNumber && !isSalesNumber && !salesLookupFailed
+    phoneNumberId && !isFinanceNumber && !isSalesNumber
       ? await supabase
           .from('bot_config')
           .select('account_id, phone_number_id, meta_token')
@@ -106,7 +108,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid signature' }, { status: 401 })
   }
 
-  if (salesLookupFailed) {
+  if (salesLookupFailed && !isFinanceNumber && !botConn) {
     return NextResponse.json({ error: 'sales lookup failed' }, { status: 500 })
   }
 
