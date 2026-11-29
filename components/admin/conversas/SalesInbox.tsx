@@ -6,6 +6,7 @@ import type { ConnectionInfo, Lead } from './types'
 import { LeadList } from './LeadList'
 import { LeadConversation } from './LeadConversation'
 import { PushSetup } from './PushSetup'
+import { isCompleteLeadRow } from '@/lib/sales/rules'
 import { NewConversationDialog } from './NewConversationDialog'
 
 function sortLeads(leads: Lead[]): Lead[] {
@@ -65,8 +66,11 @@ export function SalesInbox({
       .on('postgres_changes', { event: '*', schema: 'public', table: 'sales_leads' }, (payload) => {
         if (payload.eventType === 'DELETE') {
           setLeads((prev) => prev.filter((l) => l.id !== (payload.old as Lead).id))
-        } else {
+        } else if (isCompleteLeadRow<Lead>(payload.new as Partial<Lead>)) {
           upsertLead(payload.new as Lead)
+        } else {
+          // Evento sem a linha: busca a lista de novo em vez de pôr um lead vazio.
+          reload()
         }
       })
       .subscribe((status) => {

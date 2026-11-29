@@ -11,6 +11,7 @@ import {
   mergeById,
   leadDisplayName,
   matchesLeadSearch,
+  isCompleteLeadRow,
 } from '@/lib/sales/rules'
 
 const now = new Date('2026-11-28T12:00:00Z')
@@ -94,6 +95,18 @@ describe('telefone e nome', () => {
     expect(matchesLeadSearch(lead, '(71) 9 9999-0000')).toBe(true)
     expect(matchesLeadSearch(lead, 'joão')).toBe(false)
     expect(matchesLeadSearch(lead, '')).toBe(true)
+  })
+  it('lead sem telefone (evento incompleto do realtime) não quebra nome nem busca', () => {
+    const broken = { display_name: null, profile_name: null } as unknown as Parameters<typeof leadDisplayName>[0]
+    expect(leadDisplayName(broken)).toBe('')
+    expect(matchesLeadSearch(broken, '9999-0000')).toBe(false)
+  })
+  it('só aceita linha de lead com id e telefone', () => {
+    expect(isCompleteLeadRow({ id: 'l1', phone: '5571999990000' })).toBe(true)
+    expect(isCompleteLeadRow({})).toBe(false)
+    expect(isCompleteLeadRow({ id: 'l1' })).toBe(false)
+    expect(isCompleteLeadRow({ phone: '5571999990000' })).toBe(false)
+    expect(isCompleteLeadRow(null)).toBe(false)
   })
 })
 
