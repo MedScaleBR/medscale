@@ -26,7 +26,7 @@ function ageLabel(item: QueueItem): string {
   return `há ${item.age} dias`
 }
 
-function KindBadge({ item }: { item: QueueItem }) {
+function KindBadge({ item, className }: { item: QueueItem; className?: string }) {
   const styles: Record<QueueItemKind, string> = {
     task: item.overdue ? 'bg-red-50 text-red-600' : 'bg-[var(--navy-06)] text-gray-700',
     alert: 'border-amber-200 bg-amber-50 text-amber-900',
@@ -38,6 +38,7 @@ function KindBadge({ item }: { item: QueueItem }) {
       className={cn(
         'inline-flex h-5 w-[68px] shrink-0 items-center justify-center rounded-full border border-transparent px-2 text-xs font-medium whitespace-nowrap',
         styles[item.kind],
+        className,
       )}
     >
       {labels[item.kind]}
@@ -124,16 +125,24 @@ export function QueueList({ items: initialItems, error: loadError = null }: { it
       ) : (
         <ul className="divide-y divide-[var(--navy-06)]">
           {visible.map((item) => (
-            <li key={`${item.kind}-${item.id}`} className="px-5 py-3">
+            <li key={`${item.kind}-${item.id}`} className="px-4 py-3 sm:px-5">
               <div className="flex items-center gap-3">
-                <KindBadge item={item} />
+                <KindBadge item={item} className="hidden sm:inline-flex" />
                 <div className="min-w-0 flex-1">
+                  {/* No celular tipo e idade sobem para uma linha própria e o
+                      título fica com a largura toda. */}
+                  <div className="mb-1 flex items-center gap-2 sm:hidden">
+                    <KindBadge item={item} />
+                    <span className={cn('text-xs whitespace-nowrap', item.overdue ? 'text-red-500' : 'text-gray-400')}>
+                      {ageLabel(item)}
+                    </span>
+                  </div>
                   <p className="truncate text-sm text-gray-900" title={item.kind === 'feedback' ? item.message : item.title}>
                     {item.kind === 'feedback' ? `“${item.title}”` : item.title}
                   </p>
                   {item.subtitle && <p className="truncate text-xs text-gray-400">{item.subtitle}</p>}
                 </div>
-                <span className={cn('shrink-0 text-xs whitespace-nowrap', item.overdue ? 'text-red-500' : 'text-gray-400')}>
+                <span className={cn('hidden shrink-0 text-xs whitespace-nowrap sm:inline', item.overdue ? 'text-red-500' : 'text-gray-400')}>
                   {ageLabel(item)}
                 </span>
                 {item.kind === 'task' && (

@@ -17,7 +17,7 @@ export default async function ConversasPage({ searchParams }: { searchParams: Pr
   ])
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-4rem)] max-w-[1400px] flex-col gap-4 px-4 py-4 sm:px-6">
+    <div className="mx-auto flex h-[calc(100dvh-var(--admin-header-h))] max-w-[1400px] flex-col gap-4 px-4 py-4 sm:px-6">
       {conn ? (
         <SalesInbox
           connection={{
