@@ -26,6 +26,27 @@ const OTHER_LABEL: Record<string, string> = {
   location: '[localização]',
   contacts: '[contato]',
   reaction: '[reação]',
+  order: '[pedido pelo catálogo do WhatsApp]',
+  system: '[aviso do WhatsApp: a pessoa trocou de número ou de conta]',
+  // A pessoa abriu a conversa pela 1ª vez (link, anúncio) e ainda não escreveu.
+  request_welcome: '[a pessoa abriu a conversa e ainda não escreveu nada]',
+}
+
+// O número comercial só existe no sistema (não há celular com o app): o que a
+// Meta não repassa precisa de um rótulo que diga o que foi e o que fazer.
+const UNSUPPORTED_LABEL: Record<string, string> = {
+  poll: '[enquete — o WhatsApp não repassa enquetes ao sistema]',
+  edit: '[a pessoa editou uma mensagem — o WhatsApp não repassa a edição]',
+  view_once: '[foto ou vídeo de visualização única — o WhatsApp não repassa ao sistema]',
+  event: '[convite de evento — o WhatsApp não repassa ao sistema]',
+}
+
+const UNSUPPORTED_FALLBACK =
+  '[a pessoa mandou algo que o WhatsApp não repassa ao sistema (ex.: enquete, visualização única) — peça para reenviar como texto ou foto]'
+
+function unsupportedLabel(message: Msg): string {
+  const kind = (message.unsupported as { type?: unknown } | undefined)?.type
+  return (typeof kind === 'string' && UNSUPPORTED_LABEL[kind]) || UNSUPPORTED_FALLBACK
 }
 
 export function parseSalesInbound(message: Msg): {
@@ -57,7 +78,11 @@ export function parseSalesInbound(message: Msg): {
       filename: part.filename ?? null,
     }
   }
-  return { type: 'outro', body: OTHER_LABEL[t] ?? '[mensagem não suportada]', mediaId: null, mime: null, filename: null }
+  const body =
+    t === 'unsupported'
+      ? unsupportedLabel(message)
+      : (OTHER_LABEL[t] ?? `[tipo de mensagem que o sistema ainda não mostra: ${t || 'desconhecido'}]`)
+  return { type: 'outro', body, mediaId: null, mime: null, filename: null }
 }
 
 const STATUS_MAP: Record<string, SalesMessageStatus> = {

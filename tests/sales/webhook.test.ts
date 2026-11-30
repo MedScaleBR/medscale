@@ -30,6 +30,16 @@ beforeEach(() => {
 })
 
 describe('parseSalesInbound', () => {
+  it('tipo que a Meta não repassa: explica em vez de "[mensagem não suportada]"', () => {
+    expect(parseSalesInbound({ type: 'unsupported', unsupported: { type: 'poll' } }).body).toContain('enquete')
+    expect(parseSalesInbound({ type: 'unsupported', errors: [{ code: 131051 }] }).body).toContain('peça para reenviar')
+    expect(parseSalesInbound({ type: 'request_welcome' }).body).toBe('[a pessoa abriu a conversa e ainda não escreveu nada]')
+  })
+
+  it('tipo desconhecido guarda o nome do tipo para dar para investigar', () => {
+    expect(parseSalesInbound({ type: 'novo_tipo' })).toMatchObject({ type: 'outro', body: '[tipo de mensagem que o sistema ainda não mostra: novo_tipo]' })
+  })
+
   it('interactive sem título cai em [mensagem]', () => {
     expect(parseSalesInbound({ type: 'interactive', interactive: {} })).toMatchObject({ type: 'text', body: '[mensagem]' })
   })
