@@ -29,6 +29,7 @@ import { InitialsAvatar } from './InitialsAvatar'
 import { ConversationContextBar } from './ConversationContextBar'
 import { PatientNameEditor } from './PatientNameEditor'
 import { displayPatientName, hasRealName } from '@/lib/bot/inbox'
+import { isInsideServiceWindow, lastPatientMessageAt, OUTSIDE_WINDOW_MESSAGE } from '@/lib/bot/service-window'
 import { ScheduleDialog } from './ScheduleDialog'
 import { ExternalRequestCard, type ExternalRequestView } from './ExternalRequestCard'
 
@@ -145,12 +146,25 @@ export function ConversationDetail({
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
   }, [messages.length, conversationId])
 
+  // O erro fica preso à conversa em que aconteceu: trocar de conversa limpa.
+  const [sendFailure, setSendFailure] = useState<{ conversationId: string; message: string } | null>(null)
+  const sendError = sendFailure?.conversationId === conversationId ? sendFailure.message : null
+  // Fora da janela de 24h o WhatsApp descarta o texto mandado pelo sistema:
+  // o painel avisa antes, em vez de mostrar uma mensagem que nunca chega.
+  const insideWindow = isInsideServiceWindow(lastPatientMessageAt(messages))
+
   const handleSend = async () => {
-    if (!draft.trim()) return
+    if (!draft.trim() || !insideWindow) return
     setSending(true)
+    setSendFailure(null)
     try {
       await onSend(draft.trim())
       setDraft('')
+    } catch (err) {
+      setSendFailure({
+        conversationId,
+        message: err instanceof Error ? err.message : 'Não foi possível enviar a mensagem. Tente de novo.',
+      })
     } finally {
       setSending(false)
     }
@@ -380,6 +394,11 @@ export function ConversationDetail({
         })}
       </div>
 
+      {(!insideWindow || sendError) && (
+        <div role="alert" className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+          {insideWindow ? sendError : OUTSIDE_WINDOW_MESSAGE}
+        </div>
+      )}
       <div className="flex items-end gap-2 border-t border-[var(--navy-06)] p-3">
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -410,7 +429,7 @@ export function ConversationDetail({
         />
         <Button
           onClick={handleSend}
-          disabled={sending || !draft.trim()}
+          disabled={sending || !draft.trim() || !insideWindow}
           className="h-11 gap-1.5 bg-[var(--cyan)] px-4 text-[var(--navy-dark)] hover:bg-[var(--cyan-dark)] hover:text-white"
         >
           <Send className="h-4 w-4" />
