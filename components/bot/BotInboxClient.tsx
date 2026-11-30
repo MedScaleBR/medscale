@@ -87,28 +87,31 @@ export function BotInboxClient({ initialConversations }: { initialConversations:
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ conversation_id: selected.id, message }),
     })
-    if (res.ok) {
-      const saved = await res.json()
-      // Responder manualmente pausa o bot — só conta como pausa manual na
-      // transição (a 1ª resposta humana), não a cada mensagem seguinte.
-      if (!selected.bot_paused) trackBotPausedManually(analyticsBase)
-      setConversations((prev) =>
-        prev.map((c) =>
-          c.id === selected.id
-            ? {
-                ...c,
-                status: 'handoff' as ConversationStatus,
-                bot_paused: true,
-                last_message: message,
-                last_message_at: saved.sent_at ?? new Date().toISOString(),
-                // Respondemos: a conversa deixa de estar esperando a equipe.
-                unread: false,
-                messages: [...c.messages, saved],
-              }
-            : c
-        )
-      )
+    if (!res.ok) {
+      // O compositor mostra o motivo; sem isso a falha passava em silêncio.
+      const data = await res.json().catch(() => null)
+      throw new Error(data?.error ?? 'Não foi possível enviar a mensagem. Tente de novo.')
     }
+    const saved = await res.json()
+    // Responder manualmente pausa o bot — só conta como pausa manual na
+    // transição (a 1ª resposta humana), não a cada mensagem seguinte.
+    if (!selected.bot_paused) trackBotPausedManually(analyticsBase)
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === selected.id
+          ? {
+              ...c,
+              status: 'handoff' as ConversationStatus,
+              bot_paused: true,
+              last_message: message,
+              last_message_at: saved.sent_at ?? new Date().toISOString(),
+              // Respondemos: a conversa deixa de estar esperando a equipe.
+              unread: false,
+              messages: [...c.messages, saved],
+            }
+          : c
+      )
+    )
   }
 
   const handleResolve = async () => {
