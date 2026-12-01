@@ -68,7 +68,7 @@ export function buildAgentPrompt(ctx: AgentContext): { stable: string; dynamic: 
 // Só o turno do paciente vai delimitado — a fala do próprio bot não é
 // conteúdo não confiável.
 export function buildClaudeMessages(ctx: AgentContext): ClaudeTurn[] {
-  return ctx.history.map((m) => {
+  const turns: ClaudeTurn[] = ctx.history.map((m) => {
     const timestamp = m.sent_at && !Number.isNaN(new Date(m.sent_at).getTime())
       ? `[Mensagem enviada em ${new Date(m.sent_at).toLocaleString('pt-BR', {
           day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo',
@@ -79,6 +79,10 @@ export function buildClaudeMessages(ctx: AgentContext): ClaudeTurn[] {
       content: timestamp + (m.role === 'user' ? wrapPatientMessage(m.content) : m.content),
     }
   })
+  // Rede de segurança: o modelo não aceita conversa terminando no assistente
+  // (seria prefill → 400). Vale também para o simulador.
+  while (turns.length && turns[turns.length - 1].role === 'assistant') turns.pop()
+  return turns
 }
 
 export async function generateReply(

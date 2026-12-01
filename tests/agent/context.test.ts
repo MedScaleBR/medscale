@@ -73,6 +73,17 @@ describe('processIncomingMessage — montagem de contexto', () => {
     resetAgentHarness()
   })
 
+  it('echo da saudação gravado depois da mensagem do paciente não fica por último (400 de prefill)', async () => {
+    mergeSupabaseConfig({ messages: { select: { data: [
+      { role: 'assistant', content: 'Olá, tudo bem? Você está falando com a equipe…', sent_at: '2026-12-01T17:13:32.307Z', whatsapp_id: 'wamid.echo' },
+      { role: 'user', content: PARAMS.message, sent_at: '2026-12-01T17:13:32.268Z', whatsapp_id: PARAMS.whatsappMessageId },
+    ] } } })
+    await processIncomingMessage(PARAMS)
+    const sent = claudeMessages()
+    expect(sent.at(-1)?.role).toBe('user')
+    expect(sent.at(-1)?.content).toContain(PARAMS.message)
+  })
+
   it('separa o amanhã de uma mensagem de setembro da data atual de outubro', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-10-02T18:43:00Z'))
@@ -89,7 +100,7 @@ describe('processIncomingMessage — montagem de contexto', () => {
       expect(systemPrompt()).toContain('Data atual: 2026-10-02')
       expect(systemPrompt()).toContain('A agenda atual prevalece sobre o histórico')
       expect(systemPrompt()).toContain('Nenhuma consulta futura agendada')
-      expect(supabase.callsTo('messages', 'select').some((call) => call.filters.some((filter) => filter[0] === 'select' && filter[1] === 'role, content, sent_at'))).toBe(true)
+      expect(supabase.callsTo('messages', 'select').some((call) => call.filters.some((filter) => filter[0] === 'select' && filter[1] === 'role, content, sent_at, whatsapp_id'))).toBe(true)
       expect(supabase.callsTo('appointments', 'select')[0].filters).toContainEqual(['gte', 'scheduled_at', '2026-10-02T18:43:00.000Z'])
     } finally {
       vi.useRealTimers()

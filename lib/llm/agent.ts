@@ -382,6 +382,31 @@ async function hadEarlierPhoneEcho(supabase: SupabaseAdmin, conversationId: stri
   return Boolean(data)
 }
 
+// Histórico (mais recente primeiro, como vem do banco) em ordem cronológica,
+// com a mensagem atual do paciente no fim e sem 'assistant' no começo.
+export function orderHistoryForReply(
+  newestFirst: Array<{ role: string; content: string; sent_at: string | null; whatsapp_id: string | null }>,
+  currentWhatsappId: string
+): Array<{ role: 'user' | 'assistant'; content: string; sent_at: string | null }> {
+  const chronological = [...newestFirst].reverse()
+  let curIdx = -1
+  for (let i = chronological.length - 1; i >= 0; i--) {
+    if (chronological[i].role === 'user' && chronological[i].whatsapp_id === currentWhatsappId) {
+      curIdx = i
+      break
+    }
+  }
+  const ordered = curIdx >= 0
+    ? [...chronological.slice(0, curIdx), ...chronological.slice(curIdx + 1), chronological[curIdx]]
+    : chronological
+  const trimmed = ordered[0]?.role === 'assistant' ? ordered.slice(1) : ordered
+  return trimmed.map((m) => ({
+    role: m.role as 'user' | 'assistant',
+    content: m.content,
+    sent_at: m.sent_at ?? null,
+  }))
+}
+
 // O bot conversa e agenda 24/7 — nunca fica "fechado". Só o handoff para um
 // humano tem horário próprio (handoff_hours).
 //
@@ -483,18 +508,25 @@ export async function processIncomingMessage(params: ProcessMessageParams) {
   }
 
   // 5. Histórico — as 20 mensagens mais recentes, em ordem cronológica.
+  //
+  // A mensagem atual do paciente vai SEMPRE por último: entre gravá-la e reler
+  // o histórico, outra mensagem 'assistant' pode ser gravada depois dela e a
+  // conversa terminaria no assistente — o modelo recusa (400, "does not
+  // support assistant message prefill"). Acontece com (1) o echo da saudação
+  // automática do WhatsApp Business, gravado por recordBusinessEcho de 10 a
+  // 450 ms depois da 1ª mensagem do lead, e (2) mensagens seguidas do paciente
+  // processadas em paralelo, quando a resposta da Clara à anterior é gravada
+  // depois de a nova ser salva.
+  // TODO: mensagens seguidas ("Ok" + "Obgda") ainda geram duas respostas da
+  // Clara — falta trava/debounce por conversa (precisa de estado
+  // compartilhado entre invocações, ex.: lock no banco).
   const { data: recentMessages } = await supabase
     .from('messages')
-    .select('role, content, sent_at')
+    .select('role, content, sent_at, whatsapp_id')
     .eq('conversation_id', conversation.id)
     .order('sent_at', { ascending: false })
     .limit(20)
-  const chronological = recentMessages ? [...recentMessages].reverse() : []
-  const history = (chronological[0]?.role === 'assistant' ? chronological.slice(1) : chronological).map((m) => ({
-    role: m.role as 'user' | 'assistant',
-    content: m.content,
-    sent_at: m.sent_at ?? null,
-  }))
+  const history = orderHistoryForReply(recentMessages ?? [], whatsappMessageId)
 
   const patient: AgentPatient | null = patientRow
     ? { id: patientRow.id, full_name: patientRow.full_name, birth_date: patientRow.birth_date ?? null, persisted: true }
