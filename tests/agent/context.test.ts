@@ -310,6 +310,52 @@ describe('processIncomingMessage — montagem de contexto', () => {
     expect(claudeCreate).not.toHaveBeenCalled()
   })
 
+  it('desfaz na segunda mensagem a pausa da saudação que chegou enquanto a primeira era gravada (caso real 01/12)', async () => {
+    // "Olá! Vim pelo seu site…" e a saudação automática no mesmo instante: o
+    // echo não viu a mensagem do paciente e pausou até reativar. A Clara
+    // respondeu a primeira; o "Bradesco", 80s depois, ficava sem resposta.
+    const echoAt = new Date(Date.now() - 80_000)
+    const pausedUntil = secretaryPauseUntil(echoAt)
+    const supabase = mergeSupabaseConfig({
+      conversations: { select: { data: { id: 'c1', status: 'open', bot_paused: true, bot_paused_until: pausedUntil, archived_at: null } } },
+      messages: {
+        insert: { data: null },
+        select: (call: Parameters<typeof filterValue>[0]) => {
+          if (call.filters.some((f) => f[0] === 'not' && f[1] === 'whatsapp_id')) return { data: null }
+          if (call.filters.some((f) => f[0] === 'gte' && f[1] === 'sent_at')) return { data: { id: 'primeira-mensagem' } }
+          return { data: [{ role: 'user', content: 'Bradesco' }] }
+        },
+      },
+    })
+
+    await processIncomingMessage({ ...PARAMS, message: 'Bradesco', sentAt: new Date() })
+
+    expect(supabase.callsTo('conversations', 'update').some((c) => {
+      const p = c.payload as { bot_paused?: unknown; bot_paused_until?: unknown }
+      return p.bot_paused === false && p.bot_paused_until === null
+    })).toBe(true)
+    expect(claudeCreate).toHaveBeenCalled()
+  })
+
+  it('usa a conversa que ganhou a corrida quando o echo da saudação a criou ao mesmo tempo', async () => {
+    let conversationSelects = 0
+    const supabase = mergeSupabaseConfig({
+      conversations: {
+        // 1ª leitura: ainda não existe. Depois do 23505: a criada pelo echo.
+        select: () => (conversationSelects++ === 0
+          ? { data: null }
+          : { data: { id: 'c-echo', status: 'open', bot_paused: false, bot_paused_until: null, archived_at: null, workspace_id: null } }),
+        insert: { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint "conversations_account_phone_key"' } },
+        update: { data: null },
+      },
+    })
+
+    await processIncomingMessage(PARAMS)
+
+    expect(supabase.callsTo('messages', 'insert')[0].payload).toMatchObject({ conversation_id: 'c-echo', role: 'user' })
+    expect(claudeCreate).toHaveBeenCalled()
+  })
+
   it('volta a responder quando a pausa da secretária venceu', async () => {
     mergeSupabaseConfig({
       conversations: { select: { data: { id: 'c1', status: 'open', bot_paused: false, bot_paused_until: '2000-01-01T00:00:00Z', archived_at: null } } },
