@@ -1165,6 +1165,7 @@ create index idx_tiss_guides_status          on public.tiss_guides(account_id, s
 create index idx_tiss_guides_insurer         on public.tiss_guides(insurer_id, status);
 create index idx_tiss_batches_insurer        on public.tiss_batches(insurer_id, created_at desc);
 create index idx_conversations_workspace     on public.conversations(workspace_id, status);
+create unique index conversations_account_phone_key on public.conversations(account_id, patient_phone);
 create index idx_conversations_archived_at   on public.conversations(archived_at);
 create index idx_messages_conversation       on public.messages(conversation_id, sent_at);
 create index idx_availability_workspace      on public.availability_rules(workspace_id, day_of_week);

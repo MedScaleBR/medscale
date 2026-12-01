@@ -152,7 +152,7 @@ async function getOrCreateConversation(
     .maybeSingle()
 
   if (!existing) {
-    const { data: newConv } = await supabase
+    const { data: newConv, error: insertError } = await supabase
       .from('conversations')
       .insert({
         account_id: accountId,
@@ -162,7 +162,21 @@ async function getOrCreateConversation(
       })
       .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id')
       .single()
-    if (!newConv) throw new Error('Failed to create conversation')
+    // 23505 = unique_violation (conversations_account_phone_key). Paciente novo
+    // numa conta com saudação automática no app: a mensagem dele e o echo da
+    // saudação chegam no mesmo instante e os dois tentam criar a conversa. Sem
+    // isso nasciam duas — a pausa do echo caía numa, o histórico da Clara na
+    // outra, e a Clara parava de responder na segunda mensagem do paciente.
+    if (insertError?.code === '23505') {
+      const { data: winner } = await supabase
+        .from('conversations')
+        .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id')
+        .eq('account_id', accountId)
+        .eq('patient_phone', patientPhone)
+        .maybeSingle()
+      if (winner) return winner
+    }
+    if (!newConv) throw new Error(`Failed to create conversation: ${insertError?.message ?? 'no data'}`)
     return newConv
   }
 
@@ -407,6 +421,26 @@ export function orderHistoryForReply(
   }))
 }
 
+// A saudação automática saiu logo depois de uma mensagem anterior do paciente?
+// Cobre o echo que chega enquanto a primeira mensagem ainda está sendo gravada:
+// recordBusinessEcho não a vê, pausa como se a secretária tivesse iniciado a
+// conversa, e a Clara (que já tinha lido a conversa sem pausa) responde essa
+// primeira — a pausa só aparece na segunda mensagem do paciente.
+async function hadPatientMessageNearEcho(supabase: SupabaseAdmin, conversationId: string, echoAt: Date): Promise<boolean> {
+  const from = new Date(echoAt.getTime() - AUTO_REPLY_WINDOW_SECONDS * 1000)
+  const to = new Date(echoAt.getTime() + 1000)
+  const { data } = await supabase
+    .from('messages')
+    .select('id')
+    .eq('conversation_id', conversationId)
+    .eq('role', 'user')
+    .gte('sent_at', from.toISOString())
+    .lte('sent_at', to.toISOString())
+    .limit(1)
+    .maybeSingle()
+  return Boolean(data)
+}
+
 // O bot conversa e agenda 24/7 — nunca fica "fechado". Só o handoff para um
 // humano tem horário próprio (handoff_hours).
 //
@@ -490,7 +524,8 @@ export async function processIncomingMessage(params: ProcessMessageParams) {
     conversation.status !== 'handoff' &&
     conversation.bot_paused_until &&
     isBotPaused({ bot_paused: false, bot_paused_until: conversation.bot_paused_until }) &&
-    isAutoReply(echoTimeFromPause(conversation.bot_paused_until), params.sentAt ?? new Date()) &&
+    (isAutoReply(echoTimeFromPause(conversation.bot_paused_until), params.sentAt ?? new Date()) ||
+      (await hadPatientMessageNearEcho(supabase, conversation.id, echoTimeFromPause(conversation.bot_paused_until)))) &&
     !(await hadEarlierPhoneEcho(supabase, conversation.id, echoTimeFromPause(conversation.bot_paused_until)))
   ) {
     console.log(`[coexistence] pausa veio de resposta automática do app — Clara segue ativa na conversa ${conversation.id}`)
