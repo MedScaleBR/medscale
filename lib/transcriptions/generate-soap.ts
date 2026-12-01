@@ -92,6 +92,10 @@ export async function generateSOAP(
       },
       // Prefill do turno do assistente com "{" — força o Claude a continuar
       // direto o JSON em vez de abrir com um fence de markdown antes dele.
+      // ATENÇÃO: funciona no modelo atual, mas modelos mais novos (ex.:
+      // claude-sonnet-5-5, usado pela Clara) recusam prefill com 400 ("does
+      // not support assistant message prefill"). Ao trocar MODEL, remova este
+      // turno e peça o JSON no prompt + parse tolerante a fence/texto extra.
       { role: 'assistant', content: '{' },
     ],
   })
