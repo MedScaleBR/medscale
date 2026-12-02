@@ -158,8 +158,17 @@ export function mergeById<T extends { id: string; created_at: string }>(current:
 
 type LeadName = { display_name: string | null; profile_name: string | null; phone: string }
 
+/**
+ * Linha de lead que dá para pôr na lista. O realtime pode entregar o evento
+ * sem a linha (token vencido depois de o iOS suspender o app, erro de RLS):
+ * vem `new: {}` e, sem esta checagem, o lead sem telefone derrubava a tela.
+ */
+export function isCompleteLeadRow<T extends { id: string; phone: string }>(row: Partial<T> | null | undefined): row is T {
+  return typeof row?.id === 'string' && row.id !== '' && typeof row.phone === 'string'
+}
+
 export function leadDisplayName(lead: LeadName): string {
-  return lead.display_name?.trim() || lead.profile_name?.trim() || formatBrazilianPhone(lead.phone)
+  return lead.display_name?.trim() || lead.profile_name?.trim() || formatBrazilianPhone(lead.phone ?? '')
 }
 
 /** Busca por nome ou pelos 8 dígitos finais (o 9 do celular varia na Meta). */
@@ -169,7 +178,7 @@ export function matchesLeadSearch(lead: LeadName, query: string): boolean {
   const digits = q.replace(/\D/g, '')
   if (digits.length >= 4) {
     const key = digits.length > 8 ? digits.slice(-8) : digits
-    if (lead.phone.includes(key)) return true
+    if (lead.phone?.includes(key)) return true
   }
   const names = [lead.display_name, lead.profile_name].filter(Boolean).join(' ').toLowerCase()
   return names.includes(q)

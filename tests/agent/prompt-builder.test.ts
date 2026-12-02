@@ -113,8 +113,18 @@ describe('buildDynamicSystemPrompt — procedimentos', () => {
     expect(prompt).toContain('Procedimentos realizados: Consulta, Infiltração')
   })
 
-  it('sem catálogo, fala em consultas gerais', () => {
-    expect(build()).toContain('Procedimentos realizados: consultas gerais')
+  it('sem catálogo, fala em consultas da especialidade (nunca "consultas gerais")', () => {
+    const prompt = build()
+    expect(prompt).toContain('Procedimentos realizados: consultas de Ortopedia')
+    expect(prompt).not.toContain('Procedimentos realizados: consultas gerais')
+  })
+
+  it('sem catálogo e sem especialidade, fala só em consultas', () => {
+    expect(build({ specialty: null })).toContain('Procedimentos realizados: consultas\n')
+  })
+
+  it('pergunta de especialidade não recebe a frase de questões clínicas', () => {
+    expect(build()).toContain('Use essa frase só nesses casos. Se o paciente perguntar a especialidade')
   })
 })
 

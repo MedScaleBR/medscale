@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { sendWhatsAppMessage } from '@/lib/whatsapp/send'
 import { decryptToken } from '@/lib/crypto'
 import { requireWorkspaceSession } from '@/lib/session/api'
+import { isInsideServiceWindow, OUTSIDE_WINDOW_MESSAGE } from '@/lib/bot/service-window'
 
 // Permite que um membro da workspace responda manualmente uma conversa do
 // bot (handoff humano) diretamente pelo painel.
@@ -36,16 +37,41 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'WhatsApp não configurado. Acesse Configurações.' }, { status: 400 })
   }
 
-  await sendWhatsAppMessage({
-    to: conversation.patient_phone,
-    message,
-    phoneNumberId: botConfig.phone_number_id,
-    token: decryptToken(botConfig.meta_token),
-  })
+  // Fora da janela de 24h a Meta aceita o envio e descarta depois: a mensagem
+  // apareceria no painel como enviada e nunca chegaria ao paciente.
+  const { data: lastPatientMessage } = await supabase
+    .from('messages')
+    .select('sent_at')
+    .eq('conversation_id', conversation_id)
+    .eq('role', 'user')
+    .order('sent_at', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (!isInsideServiceWindow(lastPatientMessage?.sent_at)) {
+    return NextResponse.json({ error: OUTSIDE_WINDOW_MESSAGE, code: 'outside_service_window' }, { status: 409 })
+  }
+
+  let whatsappId: string | null = null
+  try {
+    const sent = await sendWhatsAppMessage({
+      to: conversation.patient_phone,
+      message,
+      phoneNumberId: botConfig.phone_number_id,
+      token: decryptToken(botConfig.meta_token),
+    })
+    whatsappId = sent?.messages?.[0]?.id ?? null
+  } catch (err) {
+    console.error('[bot/process] envio manual falhou', err)
+    return NextResponse.json(
+      { error: 'O WhatsApp recusou a mensagem. Tente de novo ou responda pelo app do WhatsApp no celular.' },
+      { status: 502 }
+    )
+  }
 
   const { data: saved, error } = await supabase
     .from('messages')
-    .insert({ conversation_id, role: 'assistant', content: message })
+    .insert({ conversation_id, role: 'assistant', content: message, whatsapp_id: whatsappId })
     .select()
     .single()
 

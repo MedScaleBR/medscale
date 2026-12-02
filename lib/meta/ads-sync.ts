@@ -17,10 +17,16 @@ export function isSyncWindow(days: number): days is SyncWindow {
   return (SYNC_WINDOW_OPTIONS as readonly number[]).includes(days)
 }
 
+// Campanha de clique-para-WhatsApp (objetivo Mensagens) não gera ação `lead`:
+// o resultado dela chega como conversa iniciada. Sem esse tipo na lista, a
+// campanha sincronizava gasto e cliques com zero lead. Só a conversa iniciada
+// entra — `total_messaging_connection` e `messaging_first_reply` medem a mesma
+// conversa por outro ângulo e somá-los contaria o paciente duas ou três vezes.
 export const LEAD_ACTION_TYPES = [
   'lead',
   'onsite_conversion.lead_grouped',
   'offsite_conversion.fb_pixel_lead',
+  'onsite_conversion.messaging_conversation_started_7d',
 ]
 
 interface InsightRow {

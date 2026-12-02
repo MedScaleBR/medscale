@@ -270,7 +270,13 @@ A agenda atual prevalece sobre o histórico, inclusive sobre confirmações que 
   const procedureNames = [
     ...new Set(units.flatMap((u) => (procedureCatalogByUnit[u.id] ?? []).map((p) => p.name))),
   ]
-  const proceduresText = procedureNames.length > 0 ? procedureNames.join(', ') : 'consultas gerais'
+  // Sem catálogo, "consultas gerais" virava resposta ao paciente ("o atendimento
+  // é para consultas gerais") e soava como clínico geral. Fala em consultas
+  // da especialidade do médico.
+  const proceduresText =
+    procedureNames.length > 0
+      ? procedureNames.join(', ')
+      : `consultas${config.specialty ? ` de ${config.specialty}` : ''}`
 
   // ── Convênios (por unidade) ──────────────────────────────────────────────
   // Unidade sem cobertura própria usa a da account: todos os convênios e o
@@ -641,6 +647,7 @@ ${workingDaysSection}${outsourcedSection}${externalSection}${intakeSection}${ask
 - NUNCA informe valores diferentes do que está configurado acima
 - Se o paciente perguntar sobre resultado, diagnóstico ou medicamento, responda SEMPRE:
   "Para questões clínicas, o médico vai avaliar pessoalmente durante a consulta."
+  Use essa frase só nesses casos. Se o paciente perguntar a especialidade, o que o médico atende ou se ele trata determinado problema, responda direto com a especialidade configurada acima, em uma frase natural, sem acrescentar essa frase nem rótulos como "consultas gerais".
 - Respostas curtas, no máximo 3 parágrafos, sem formatação markdown
 - Português brasileiro informal e cordial — sem "prezado" ou "atenciosamente"
 - Não use asteriscos, negrito ou emojis excessivos (máximo 1 emoji por mensagem)
