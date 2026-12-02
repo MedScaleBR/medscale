@@ -215,6 +215,67 @@ describe('POST /api/transcriptions/process — etapa Whisper', () => {
     expect(supabase.callsTo('cost_events', 'insert')).toHaveLength(1)
   })
 
+  it('deve transcrever cada parte da gravação com o modelo rápido e juntar na ordem', async () => {
+    g.transcribeAudio = vi.fn(async (url: unknown) => `texto de ${url}`)
+    const supabase = setup({
+      transcriptions: {
+        select: {
+          data: pendingRow({
+            duration_seconds: 85 * 60,
+            audio_parts: ['w1/a1/1.webm', 'w1/a1/2.webm', 'w1/a1/3.webm'],
+          }),
+        },
+        update: { data: null },
+      },
+    })
+    supabase.storage.createSignedUrl.mockImplementation(async (path: string) => ({
+      data: { signedUrl: `https://storage.test/${path}` },
+      error: null,
+    }))
+
+    const res = await processRoute(request({ transcription_id: 't1' }))
+
+    expect(res.status).toBe(200)
+    expect(g.transcribeAudio).toHaveBeenCalledTimes(3)
+    for (const call of g.transcribeAudio.mock.calls) expect(call[1]).toBe('gpt-4o-mini-transcribe')
+    expect(supabase.callsTo('transcriptions', 'update').at(-1)?.payload).toMatchObject({
+      transcript_text: [
+        'texto de https://storage.test/w1/a1/1.webm',
+        'texto de https://storage.test/w1/a1/2.webm',
+        'texto de https://storage.test/w1/a1/3.webm',
+      ].join('\n'),
+      status: 'transcribed',
+    })
+    // Custo pela duração total da consulta, uma linha só.
+    const costs = supabase.callsTo('cost_events', 'insert')
+    expect(costs).toHaveLength(1)
+    expect(costs[0].payload).toMatchObject({ model: 'gpt-4o-mini-transcribe', quantity: 85 * 60 })
+  })
+
+  it('deve cair no retry quando uma das partes falha, sem salvar texto parcial', async () => {
+    g.transcribeAudio = vi.fn(async (url: unknown) => {
+      if (String(url).endsWith('2.webm')) throw new Error('parte 2 falhou')
+      return TRANSCRIPT
+    })
+    const supabase = setup({
+      transcriptions: {
+        select: { data: pendingRow({ audio_parts: ['w1/a1/1.webm', 'w1/a1/2.webm'] }) },
+        update: { data: null },
+      },
+    })
+    supabase.storage.createSignedUrl.mockImplementation(async (path: string) => ({
+      data: { signedUrl: `https://storage.test/${path}` },
+      error: null,
+    }))
+
+    const res = await processRoute(request({ transcription_id: 't1' }))
+
+    expect(res.status).toBe(500)
+    const updates = supabase.callsTo('transcriptions', 'update')
+    expect(updates.at(-1)?.payload).toMatchObject({ status: 'pending', retry_count: 1 })
+    expect(updates.some((u) => 'transcript_text' in (u.payload as object))).toBe(false)
+  })
+
   it('deve cair no retry quando a signed URL do Storage não pode ser gerada', async () => {
     const supabase = setup({ transcriptions: { select: { data: pendingRow() }, update: { data: null } } })
     supabase.storage.createSignedUrl.mockResolvedValueOnce({ data: null, error: { message: 'objeto não encontrado' } })

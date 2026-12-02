@@ -8,7 +8,11 @@ import { ConsentDialog } from './ConsentDialog'
 import { Mic, MicOff, Square, Loader2 } from 'lucide-react'
 import { useAnalyticsBase } from '@/lib/session/session-context'
 import { trackRecordingStarted, trackRecordingUploaded } from '@/lib/analytics/posthog'
-import { getRecordingLimitState } from '@/lib/transcriptions/recording-limits'
+import {
+  getRecordingLimitState,
+  MAX_RECORDING_SECONDS,
+  shouldStartNewSegment,
+} from '@/lib/transcriptions/recording-limits'
 import {
   getMicAlert,
   levelForMeter,
@@ -52,6 +56,12 @@ function isRecordingSupported() {
   )
 }
 
+// Uma parte da gravação: o upload começa assim que ela fecha, ainda com a
+// consulta em andamento, para não sobrar 90 min de áudio para subir no fim.
+type RecordingPart = { upload: Promise<string>; size: number }
+
+const UPLOAD_ATTEMPTS = 3
+
 function formatDuration(seconds: number) {
   const m = Math.floor(seconds / 60)
   const s = seconds % 60
@@ -70,7 +80,10 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
-  const chunksRef = useRef<Blob[]>([])
+  const mimeTypeRef = useRef('')
+  // Partes fechadas, na ordem da gravação (ver lib/transcriptions/recording-limits).
+  const partsRef = useRef<Promise<RecordingPart>[]>([])
+  const segmentStartedAtRef = useRef(0)
   const startedAtRef = useRef<number>(0)
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const autoStopTriggeredRef = useRef(false)
@@ -132,7 +145,7 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
     setMicAlert(alert)
   }
 
-  function startMicMonitoring(stream: MediaStream, recorder: MediaRecorder) {
+  function startMicMonitoring(stream: MediaStream) {
     micFlagsRef.current = { trackEnded: false, trackMuted: false, recorderError: false }
     alertKindRef.current = null
     lastSoundAtRef.current = Date.now()
@@ -155,11 +168,6 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
         updateMicAlert(0)
       }
     }
-    recorder.onerror = () => {
-      micFlagsRef.current.recorderError = true
-      updateMicAlert(0)
-    }
-
     try {
       const Ctx =
         window.AudioContext ??
@@ -209,23 +217,92 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
     }
   }
 
+  // Sobe uma parte direto pro Supabase Storage via signed upload URL — o
+  // Blob nunca passa pelo corpo de uma rota do Next.js, então não esbarra no
+  // limite de corpo de funções serverless da Vercel. Tenta de novo antes de
+  // desistir: uma falha aqui, no meio da consulta, só aparece no fim.
+  async function uploadPart(blob: Blob): Promise<string> {
+    let lastError: unknown
+    for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS; attempt++) {
+      try {
+        // 1. Pede uma signed upload URL pro nosso backend (valida sessão +
+        // módulo, mas não recebe o arquivo — só metadados).
+        const urlRes = await fetch('/api/transcriptions/upload-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ appointment_id: appointmentId ?? null, content_type: blob.type }),
+        })
+        if (!urlRes.ok) {
+          const body = await urlRes.json().catch(() => ({}))
+          throw new Error(body.error ?? 'Falha ao preparar o upload')
+        }
+        const { path, token } = await urlRes.json()
+
+        // 2. Sobe o áudio direto pro Storage.
+        const { error: uploadError } = await createClient()
+          .storage.from('recordings')
+          .uploadToSignedUrl(path, token, blob, { contentType: blob.type })
+        if (uploadError) throw new Error(uploadError.message)
+        return path as string
+      } catch (err) {
+        lastError = err
+        if (attempt < UPLOAD_ATTEMPTS) await new Promise((r) => setTimeout(r, 1000 * attempt))
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error('Falha ao enviar a gravação')
+  }
+
+  // Abre uma parte nova no mesmo stream. Quando ela fecha (stop), o áudio
+  // vira um arquivo completo e o upload começa na hora.
+  function startSegment(stream: MediaStream) {
+    const mimeType = mimeTypeRef.current
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {})
+    const chunks: Blob[] = []
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data)
+    }
+    recorder.onerror = () => {
+      micFlagsRef.current.recorderError = true
+      updateMicAlert(0)
+    }
+    const part = new Promise<RecordingPart>((resolve) => {
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: recorder.mimeType })
+        const upload = uploadPart(blob)
+        // A falha é tratada no fim, ao juntar as partes; aqui só evita o
+        // aviso de promise rejeitada sem handler enquanto a consulta segue.
+        upload.catch(() => {})
+        resolve({ upload, size: blob.size })
+      }
+    })
+    partsRef.current.push(part)
+    recorder.start(10_000)
+    mediaRecorderRef.current = recorder
+    return recorder
+  }
+
+  // Fecha a parte atual e abre a próxima. A nova começa antes de a antiga
+  // parar, para não perder fala na emenda.
+  function rotateSegment(elapsedSeconds: number) {
+    const stream = streamRef.current
+    const previous = mediaRecorderRef.current
+    if (!stream || !previous) return
+    segmentStartedAtRef.current = elapsedSeconds
+    startSegment(stream)
+    previous.stop()
+  }
+
   async function startRecording() {
     setError(null)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       streamRef.current = stream
 
-      const mimeType = pickMimeType()
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {})
-      chunksRef.current = []
-
-      recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data)
-      }
-
-      recorder.start(10_000)
-      mediaRecorderRef.current = recorder
-      startMicMonitoring(stream, recorder)
+      mimeTypeRef.current = pickMimeType()
+      partsRef.current = []
+      segmentStartedAtRef.current = 0
+      startMicMonitoring(stream)
+      startSegment(stream)
       void requestWakeLock()
       startedAtRef.current = Date.now()
       autoStopTriggeredRef.current = false
@@ -241,6 +318,8 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
           autoStopTriggeredRef.current = true
           setAutoStopped(true)
           void stopRecording()
+        } else if (shouldStartNewSegment(seconds, segmentStartedAtRef.current)) {
+          rotateSegment(seconds)
         }
       }, 1000)
       setState('recording')
@@ -268,11 +347,11 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
     if (timerRef.current) clearInterval(timerRef.current)
     const durationSeconds = Math.floor((Date.now() - startedAtRef.current) / 1000)
 
-    const stopped = new Promise<void>((resolve) => {
-      recorder.onstop = () => resolve()
-    })
+    // A promise da parte atual resolve no onstop: só solta o microfone
+    // depois que o MediaRecorder entregou o último pedaço do áudio.
+    const lastPart = partsRef.current.at(-1)
     recorder.stop()
-    await stopped
+    await lastPart
     teardownMicMonitoring()
     streamRef.current?.getTracks().forEach((t) => t.stop())
     setMicAlert(null)
@@ -280,30 +359,12 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
 
     setState('uploading')
 
-    const blob = new Blob(chunksRef.current, { type: recorder.mimeType })
-
     try {
-      // 1. Pede uma signed upload URL pro nosso backend (valida sessão +
-      // módulo, mas não recebe o arquivo — só metadados).
-      const urlRes = await fetch('/api/transcriptions/upload-url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ appointment_id: appointmentId ?? null, content_type: blob.type }),
-      })
-      if (!urlRes.ok) {
-        const body = await urlRes.json().catch(() => ({}))
-        throw new Error(body.error ?? 'Falha ao preparar o upload')
-      }
-      const { path, token } = await urlRes.json()
-
-      // 2. Sobe o áudio direto pro Supabase Storage — o Blob nunca passa
-      // pelo corpo de uma rota do Next.js, então gravações longas não
-      // esbarram no limite de corpo de funções serverless da Vercel.
-      const supabase = createClient()
-      const { error: uploadError } = await supabase.storage
-        .from('recordings')
-        .uploadToSignedUrl(path, token, blob, { contentType: blob.type })
-      if (uploadError) throw new Error(uploadError.message)
+      // Espera todas as partes subirem (as anteriores já devem ter subido
+      // durante a consulta; a última começa agora).
+      const parts = await Promise.all(partsRef.current)
+      const paths = await Promise.all(parts.map((p) => p.upload))
+      const totalBytes = parts.reduce((sum, p) => sum + p.size, 0)
 
       // 3. Cria o registro da transcrição referenciando o áudio já
       // enviado, e dispara o pipeline.
@@ -311,7 +372,7 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          audio_path: path,
+          audio_paths: paths,
           appointment_id: appointmentId ?? null,
           patient_id: patientId ?? null,
           patient_name: patientName,
@@ -329,7 +390,7 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
       trackRecordingUploaded({
         ...analyticsBase,
         duration_seconds: durationSeconds,
-        file_size_mb: blob.size / 1_000_000,
+        file_size_mb: totalBytes / 1_000_000,
       })
 
       setState('idle')
@@ -416,7 +477,9 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
         {state === 'uploading' ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin" />
-            {autoStopped ? 'Tempo máximo de 30 min atingido — enviando...' : 'Enviando...'}
+            {autoStopped
+              ? `Tempo máximo de ${MAX_RECORDING_SECONDS / 60} min atingido — enviando...`
+              : 'Enviando...'}
           </>
         ) : (
           <>

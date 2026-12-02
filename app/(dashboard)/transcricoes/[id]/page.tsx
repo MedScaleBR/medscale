@@ -6,6 +6,7 @@ import { TranscriptionDetailClient } from '@/components/transcriptions/Transcrip
 import { TranscriptionStatusBadge } from '@/components/transcriptions/TranscriptionStatusBadge'
 import { AudioPlayer } from '@/components/transcriptions/AudioPlayer'
 import type { Transcription } from '@/lib/transcriptions/types'
+import { transcriptionAudioPaths } from '@/lib/transcriptions/audio-parts'
 
 export default async function TranscriptionDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -24,10 +25,11 @@ export default async function TranscriptionDetailPage({ params }: { params: Prom
 
   const { patient, ...row } = transcription as typeof transcription & { patient: { full_name: string } | null }
 
-  const hasAudio = row.audio_path && row.audio_path !== '[deleted]'
-  const { data: signedAudio } = hasAudio
-    ? await supabase.storage.from('recordings').createSignedUrl(row.audio_path, 3600)
+  const audioPaths = transcriptionAudioPaths(row)
+  const { data: signedAudio } = audioPaths.length
+    ? await supabase.storage.from('recordings').createSignedUrls(audioPaths, 3600)
     : { data: null }
+  const audioUrls = (signedAudio ?? []).flatMap((s) => (s.signedUrl ? [s.signedUrl] : []))
 
   return (
     <div className="space-y-6">
@@ -45,7 +47,7 @@ export default async function TranscriptionDetailPage({ params }: { params: Prom
         <TranscriptionStatusBadge status={row.status} />
       </div>
 
-      <AudioPlayer audioUrl={signedAudio?.signedUrl ?? null} />
+      <AudioPlayer audioUrls={audioUrls} />
 
       <TranscriptionDetailClient initial={row as unknown as Transcription} />
     </div>

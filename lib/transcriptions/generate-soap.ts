@@ -83,7 +83,9 @@ export async function generateSOAP(
 ): Promise<SOAPRecord> {
   const message = await anthropic.messages.create({
     model: MODEL,
-    max_tokens: 2048,
+    // Consulta de até 90 min gera prontuário maior; com 2048 tokens o JSON
+    // pode ser cortado no meio, e JSON truncado vira erro de parse e retry.
+    max_tokens: 4096,
     system: SYSTEM_PROMPT,
     messages: [
       {

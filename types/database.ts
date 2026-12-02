@@ -873,6 +873,9 @@ export interface Database {
           unit_name: string | null
           recorded_by: string
           audio_path: string
+          // Todas as partes da gravação, em ordem (audio_path é a primeira).
+          // null nas linhas anteriores à gravação em partes.
+          audio_parts: string[] | null
           duration_seconds: number | null
           transcript_text: string | null
           medical_record_draft: unknown | null

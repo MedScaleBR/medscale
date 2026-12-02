@@ -7,10 +7,11 @@ import OpenAI from 'openai'
 // scope isso quebra a coleta de dados de rota do `next build` quando
 // OPENAI_API_KEY ainda não foi configurada localmente.
 // O gpt-4o-mini-transcribe é bem mais rápido que o whisper-1, mas recusa áudio
-// acima de 1500s (25 min). A gravação vai até 30 min
-// (lib/transcriptions/recording-limits.ts), então consulta longa, ou sem
-// duração conhecida, continua no whisper-1. A margem cobre a diferença entre a
-// duração medida no navegador e a que a OpenAI mede no arquivo.
+// acima de 1500s (25 min). A gravação nova é fatiada em partes de até 20 min
+// (lib/transcriptions/recording-limits.ts), então cabe sempre no modelo rápido;
+// áudio de parte única acima do limite (gravações antigas, de até 30 min) ou
+// sem duração conhecida continua no whisper-1. A margem cobre a diferença
+// entre a duração medida no navegador e a que a OpenAI mede no arquivo.
 export const FAST_TRANSCRIPTION_MODEL = 'gpt-4o-mini-transcribe'
 export const FALLBACK_TRANSCRIPTION_MODEL = 'whisper-1'
 const FAST_MODEL_MAX_SECONDS = 1400

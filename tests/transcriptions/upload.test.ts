@@ -215,6 +215,47 @@ describe('POST /api/transcriptions — criação do registro depois do upload', 
     await expect(res.json()).resolves.toEqual({ error: 'audio_path fora do workspace atual' })
   })
 
+  it('deve gravar todas as partes da gravação, na ordem, com a primeira em audio_path', async () => {
+    const supabase = setup()
+    const { audio_path, ...semPath } = validBody
+    void audio_path
+    const partes = ['w1/appt-1/1.webm', 'w1/appt-1/2.webm', 'w1/appt-1/3.webm']
+    const res = await createTranscription(
+      request('https://app.test/api/transcriptions', { ...semPath, audio_paths: partes })
+    )
+
+    expect(res.status).toBe(201)
+    expect(supabase.callsTo('transcriptions', 'insert')[0]?.payload).toMatchObject({
+      audio_path: partes[0],
+      audio_parts: partes,
+    })
+  })
+
+  it('deve retornar 403 quando qualquer parte aponta para outra workspace', async () => {
+    const res = await createTranscription(
+      request('https://app.test/api/transcriptions', {
+        ...validBody,
+        audio_paths: ['w1/appt-1/1.webm', 'w2/appt-1/2.webm'],
+      })
+    )
+
+    expect(res.status).toBe(403)
+    expect(g.supabase.callsTo('transcriptions', 'insert')).toHaveLength(0)
+  })
+
+  it.each([
+    { audio_paths: [] },
+    { audio_paths: ['w1/appt-1/1.webm', 42] },
+    { audio_paths: Array.from({ length: 7 }, (_, i) => `w1/appt-1/${i}.webm`) },
+  ])('deve retornar 400 para lista de partes inválida: %j', async (partes) => {
+    const res = await createTranscription(
+      request('https://app.test/api/transcriptions', { ...validBody, ...partes })
+    )
+
+    expect(res.status).toBe(400)
+    expect(g.supabase.callsTo('transcriptions', 'insert')).toHaveLength(0)
+  })
+
   it('não deve criar registro quando a validação falha', async () => {
     const supabase = setup()
     await createTranscription(request('https://app.test/api/transcriptions', { ...validBody, consent_confirmed: false }))
@@ -237,6 +278,7 @@ describe('POST /api/transcriptions — criação do registro depois do upload', 
       patient_id: 'p1',
       recorded_by: 'u1',
       audio_path: validBody.audio_path,
+      audio_parts: [validBody.audio_path],
       duration_seconds: 420,
       consent_confirmed: true,
       status: 'pending',

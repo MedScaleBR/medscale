@@ -2,6 +2,19 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient, createClient } from '@/lib/supabase/server'
 import { requireWorkspaceSession, requireModule } from '@/lib/session/api'
 import { matchesAppointmentPatient, PATIENT_MISMATCH_MESSAGE } from '@/lib/transcriptions/patient-identity'
+import { MAX_AUDIO_PARTS } from '@/lib/transcriptions/recording-limits'
+
+// A gravação chega em partes (`audio_paths`, na ordem — ver
+// lib/transcriptions/recording-limits.ts). `audio_path` sozinho é o formato
+// antigo, de parte única, aceito para não quebrar uma aba aberta antes do deploy.
+function readAudioPaths(body: Record<string, unknown>): string[] | null {
+  if (Array.isArray(body.audio_paths)) {
+    return body.audio_paths.every((p) => typeof p === 'string' && p.length > 0)
+      ? (body.audio_paths as string[])
+      : null
+  }
+  return typeof body.audio_path === 'string' && body.audio_path ? [body.audio_path] : []
+}
 
 // Finaliza uma transcrição depois que o browser já subiu o áudio direto pro
 // Storage via a signed upload URL emitida por /api/transcriptions/upload-url
@@ -16,7 +29,7 @@ export async function POST(req: NextRequest) {
   if (moduleCheck) return moduleCheck
 
   const body = await req.json()
-  const audioPath = body.audio_path as string | undefined
+  const audioPaths = readAudioPaths(body)
   const appointmentId = (body.appointment_id as string | null) || null
   const patientId = typeof body.patient_id === 'string' ? body.patient_id.trim() || null : null
   const patientName = typeof body.patient_name === 'string' ? body.patient_name.trim() : ''
@@ -24,8 +37,11 @@ export async function POST(req: NextRequest) {
   const consentConfirmed = body.consent_confirmed === true
   const durationSeconds = Number(body.duration_seconds ?? 0)
 
-  if (!audioPath) return NextResponse.json({ error: 'audio_path é obrigatório' }, { status: 400 })
-  if (!audioPath.startsWith(`${session.workspaceId}/`)) {
+  if (!audioPaths?.length) return NextResponse.json({ error: 'audio_path é obrigatório' }, { status: 400 })
+  if (audioPaths.length > MAX_AUDIO_PARTS) {
+    return NextResponse.json({ error: 'Gravação com partes demais' }, { status: 400 })
+  }
+  if (!audioPaths.every((p) => p.startsWith(`${session.workspaceId}/`))) {
     return NextResponse.json({ error: 'audio_path fora do workspace atual' }, { status: 403 })
   }
   if (!consentConfirmed) return NextResponse.json({ error: 'Consentimento do paciente é obrigatório' }, { status: 400 })
@@ -73,7 +89,8 @@ export async function POST(req: NextRequest) {
       patient_name: patientId ? null : patientName,
       unit_name: patientId ? null : unitName,
       recorded_by: session.userId,
-      audio_path: audioPath,
+      audio_path: audioPaths[0],
+      audio_parts: audioPaths,
       duration_seconds: durationSeconds,
       consent_confirmed: true,
       source: 'system',

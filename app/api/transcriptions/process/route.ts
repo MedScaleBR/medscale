@@ -6,6 +6,8 @@ import { trackTranscriptionCompleted, trackTranscriptionError } from '@/lib/anal
 import { notifyTranscriptionFailed } from '@/lib/transcriptions/notify-error'
 import { recordWhisperCost } from '@/lib/costs/record'
 import { cleanTranscript, NO_SPEECH_ERROR } from '@/lib/transcriptions/silence'
+import { transcriptionAudioPaths } from '@/lib/transcriptions/audio-parts'
+import { MAX_SEGMENT_SECONDS } from '@/lib/transcriptions/recording-limits'
 
 // O Whisper leva mais que 60s numa consulta de ~9 min. Se a Vercel corta a
 // função no meio, o catch não roda e a linha fica presa em 'transcribing' —
@@ -33,16 +35,27 @@ export async function POST(req: NextRequest) {
   await supabase.from('transcriptions').update({ status: 'transcribing' }).eq('id', transcription_id)
 
   try {
-    const { data: signedData } = await supabase.storage
-      .from('recordings')
-      .createSignedUrl(transcription.audio_path, 3600)
+    const paths = transcriptionAudioPaths(transcription)
+    if (!paths.length) throw new Error('Audio not available')
 
-    if (!signedData?.signedUrl) throw new Error('Could not generate signed URL')
+    const signedUrls = await Promise.all(
+      paths.map(async (path) => {
+        const { data: signedData } = await supabase.storage.from('recordings').createSignedUrl(path, 3600)
+        if (!signedData?.signedUrl) throw new Error('Could not generate signed URL')
+        return signedData.signedUrl
+      })
+    )
 
-    const model = pickConsultationModel(transcription.duration_seconds)
+    // Gravação em várias partes: nenhuma passa de MAX_SEGMENT_SECONDS, então
+    // o modelo é escolhido pela parte, não pela consulta inteira. As partes
+    // são transcritas em paralelo e juntadas na ordem da gravação.
+    const model = pickConsultationModel(
+      paths.length > 1 ? MAX_SEGMENT_SECONDS : transcription.duration_seconds
+    )
+    const texts = await Promise.all(signedUrls.map((url) => transcribeAudio(url, model)))
     // Tira as frases que o Whisper inventa em cima de silêncio (microfone
     // mudo no meio da consulta) e marca o trecho — ver lib/transcriptions/silence.
-    const cleaned = cleanTranscript(await transcribeAudio(signedData.signedUrl, model))
+    const cleaned = cleanTranscript(texts.map((t) => t.trim()).join('\n'))
 
     // O Whisper cobra por duração, então o custo só é conhecido aqui, depois
     // de transcrever. Uma tentativa que falhou não gera linha: a OpenAI não

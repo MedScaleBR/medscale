@@ -800,6 +800,9 @@ create table public.transcriptions (
   patient_id            uuid references public.patients(id)   on delete restrict not null,
   recorded_by           uuid references auth.users(id)        on delete restrict not null,
   audio_path            text not null,
+  -- Todas as partes da gravação, em ordem (audio_path = primeira). Ver
+  -- lib/transcriptions/audio-parts.ts.
+  audio_parts           text[],
   duration_seconds      int,
   transcript_text       text,
   medical_record_draft  jsonb,

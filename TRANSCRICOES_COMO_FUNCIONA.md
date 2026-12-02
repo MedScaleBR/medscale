@@ -49,7 +49,12 @@ separado** neste projeto — tudo roda em rotas de API do Next.js chamadas por H
    chamado. Sem isso, `consent_confirmed` nunca vira `true` e o upload é rejeitado.
 2. **Gravação** — `RecordingButton` usa `MediaRecorder` (`audio/webm;codecs=opus`, com fallback
    para `audio/webm` puro se o navegador não suportar o codec Opus), acumulando chunks a cada
-   10 segundos até o médico clicar em "Encerrar gravação".
+   10 segundos até o médico clicar em "Encerrar gravação". O teto é de **90 min**
+   (`lib/transcriptions/recording-limits.ts`), com aviso 2 min antes. A gravação é fatiada em
+   **partes de até 20 min**: a cada 20 min o navegador abre um `MediaRecorder` novo no mesmo
+   microfone e fecha o anterior, e a parte fechada já sobe para o Storage enquanto a consulta
+   continua. Um arquivo único de 90 min não passaria pela OpenAI (limite de 25 MB por arquivo,
+   1500s no `gpt-4o-mini-transcribe`) nem caberia nos 300s de função da Vercel com o `whisper-1`.
 3. **Upload direto ao Storage** — o Blob gravado **nunca passa pelo servidor Next.js**, ele vai
    direto do browser para o Supabase Storage, em três chamadas:
    1. `POST /api/transcriptions/upload-url` — valida sessão e módulo
@@ -58,18 +63,20 @@ separado** neste projeto — tudo roda em rotas de API do Next.js chamadas por H
       `${workspace_id}/${appointment_id ?? 'no-appointment'}/${timestamp}.${ext}` no bucket
       privado `recordings`. Só emite a URL se a RLS de `storage.objects` permitir o INSERT nesse
       path para o usuário logado — a mesma verificação que valeria para um upload comum.
+   (Os passos 1 e 2 se repetem para cada parte, com até 3 tentativas cada.)
    2. O browser chama `supabase.storage.from('recordings').uploadToSignedUrl(path, token, blob)`
       diretamente contra o Supabase — o corpo dessa requisição nunca atravessa uma rota do
       Next.js, então o limite de corpo das funções serverless da Vercel não entra em jogo, não
       importa o tamanho da gravação (dentro do limite configurado no bucket, ver setup).
    3. `POST /api/transcriptions` (JSON pequeno, só metadados): cria a linha em `transcriptions`
-      com `status = 'pending'` referenciando o `audio_path` já enviado, e dispara o
-      processamento. Rejeita qualquer `audio_path` que não comece com o `workspace_id` da
+      com `status = 'pending'` referenciando as partes já enviadas (`audio_paths`, na ordem), e
+      dispara o processamento. Rejeita qualquer parte que não comece com o `workspace_id` da
       sessão atual, como defesa extra contra um client adulterado.
 4. **Transcrição** — `POST /api/transcriptions/process` (chamada só via `pg_net`, autenticada
-   com `CRON_SECRET`, nunca pelo browser): gera uma signed URL de 1h para o áudio, chama
-   `transcribeAudio()` (`lib/transcriptions/whisper.ts`, Whisper via OpenAI SDK), salva
-   `transcript_text`, e dispara a geração do prontuário.
+   com `CRON_SECRET`, nunca pelo browser): gera uma signed URL de 1h para cada parte do áudio,
+   chama `transcribeAudio()` (`lib/transcriptions/whisper.ts`, OpenAI SDK) para todas em
+   paralelo, junta os textos na ordem da gravação, salva `transcript_text`, e dispara a geração
+   do prontuário. Se qualquer parte falha, a etapa inteira entra no retry.
 5. **Geração do SOAP** — `POST /api/transcriptions/generate-record` (mesma autenticação):
    chama `generateSOAP()` (`lib/transcriptions/generate-soap.ts`, Claude Sonnet 4.5 via
    `@anthropic-ai/sdk`), que responde só um JSON (sem markdown) no formato `SOAPRecord` definido
@@ -111,8 +118,10 @@ instalações novas):
   padrão de `appointments.doctor_id`. Nomes de médico são resolvidos com uma busca separada em
   `profiles` (não dá pra fazer embed via PostgREST — não há FK direta entre as duas tabelas,
   ambas referenciam `auth.users` de forma independente).
-- `audio_path` — nunca exposto ao client; toda leitura do áudio passa por signed URL de curta
-  duração gerada no backend (`process/route.ts`).
+- `audio_path` / `audio_parts` — `audio_parts` guarda todas as partes da gravação, em ordem, e
+  `audio_path` é a primeira; linhas anteriores à gravação em partes têm só `audio_path`
+  (`lib/transcriptions/audio-parts.ts` resolve os dois casos). Nunca expostos ao client; toda
+  leitura do áudio passa por signed URL de curta duração gerada no backend.
 - `transcript_text`, `medical_record_draft`, `medical_record_final` — o rascunho gerado pelo
   Claude fica intocado em `medical_record_draft`; o que o médico efetivamente assina vai para
   `medical_record_final`, que pode divergir do rascunho se ele editou algo.
