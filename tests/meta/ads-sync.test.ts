@@ -67,6 +67,17 @@ describe('extractLeads', () => {
     ).toBe(5)
   })
 
+  it('conta a conversa iniciada de campanha de clique-para-WhatsApp como lead', () => {
+    expect(
+      extractLeads([
+        { action_type: 'onsite_conversion.messaging_conversation_started_7d', value: '12' },
+        { action_type: 'onsite_conversion.total_messaging_connection', value: '12' },
+        { action_type: 'onsite_conversion.messaging_first_reply', value: '9' },
+        { action_type: 'link_click', value: '400' },
+      ])
+    ).toBe(12)
+  })
+
   it('devolve 0 sem ações', () => {
     expect(extractLeads(undefined)).toBe(0)
   })
