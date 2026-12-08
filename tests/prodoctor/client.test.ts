@@ -102,6 +102,64 @@ describe('prodoctorRequest', () => {
   })
 })
 
+describe('prodoctorRequest: casos extras', () => {
+  const rejeita = (r: Response) => {
+    vi.spyOn(global, 'fetch').mockResolvedValue(r)
+    return prodoctorRequest<unknown>(creds, 'POST', '/x', {}).catch((e: unknown) => e as Error) as Promise<Error>
+  }
+
+  it('403 vira ProdoctorAuthError', async () => {
+    expect(await rejeita(resposta(403, {}))).toBeInstanceOf(ProdoctorAuthError)
+  })
+
+  it('400 com corpo ilegível vira ProdoctorValidationError', async () => {
+    expect(await rejeita(resposta(400, '<html>'))).toBeInstanceOf(ProdoctorValidationError)
+  })
+
+  it('404 vira ProdoctorValidationError', async () => {
+    const err = await rejeita(resposta(404, {}))
+    expect(err).toBeInstanceOf(ProdoctorValidationError)
+    expect((err as ProdoctorValidationError).status).toBe(404)
+  })
+
+  it('system só com título falha usando o título', async () => {
+    const err = await rejeita(resposta(200, { payload: null, message: { system: { title: 'Atenção', message: '' } } }))
+    expect(err).toBeInstanceOf(ProdoctorValidationError)
+    expect(err.message).toContain('Atenção')
+  })
+
+  it('model sem errors falha usando o campo', async () => {
+    const err = await rejeita(resposta(200, { payload: null, message: { model: [{ model: 'm', field: 'cpf', errors: [] }] } }))
+    expect(err).toBeInstanceOf(ProdoctorValidationError)
+    expect(err.message).toContain('cpf')
+  })
+
+  it('model vazio de texto falha com frase genérica', async () => {
+    const err = await rejeita(resposta(200, { payload: null, message: { model: [{}] } }))
+    expect(err).toBeInstanceOf(ProdoctorValidationError)
+    expect(err.message).toBe('O ProDoctor recusou a operação.')
+  })
+
+  it('message vazio não é falha', async () => {
+    vi.spyOn(global, 'fetch').mockResolvedValue(resposta(200, { payload: 5, message: { model: [], system: null, suprimirAlerta: [] } }))
+    await expect(prodoctorRequest(creds, 'GET', '/x')).resolves.toBe(5)
+  })
+
+  it('PRODOCTOR_BASE_URL sobrescreve a base e ignora barra final', async () => {
+    vi.stubEnv('PRODOCTOR_BASE_URL', 'https://teste.local/')
+    const spy = vi.spyOn(global, 'fetch').mockResolvedValue(resposta(200, { payload: 1 }))
+    await prodoctorRequest(creds, 'GET', '/api/x')
+    expect(String(spy.mock.calls[0][0])).toBe('https://teste.local/api/x')
+    vi.unstubAllEnvs()
+  })
+
+  it('passa um signal (timeout) ao fetch', async () => {
+    const spy = vi.spyOn(global, 'fetch').mockResolvedValue(resposta(200, { payload: 1 }))
+    await prodoctorRequest(creds, 'GET', '/x')
+    expect((spy.mock.calls[0][1] as RequestInit).signal).toBeInstanceOf(AbortSignal)
+  })
+})
+
 describe('datas', () => {
   it('converte ISO para BR e de volta', () => {
     expect(toProdoctorDate('2026-12-09')).toBe('09/12/2026')

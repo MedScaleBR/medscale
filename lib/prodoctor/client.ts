@@ -48,15 +48,22 @@ interface Envelope {
   } | null
 }
 
-// Junta as mensagens de erro do envelope; devolve null se não houver nenhuma.
+// Junta as mensagens de erro do envelope; devolve null se não houver falha.
+// Um system preenchido (título ou mensagem) ou qualquer item em model já é falha,
+// mesmo com texto vazio: nesse caso cai no título, no nome do campo ou numa frase genérica.
 function envelopeErrorText(env: Envelope): string | null {
   const partes: string[] = []
-  const sys = env.message?.system?.message
-  if (sys) partes.push(sys)
-  for (const m of env.message?.model ?? []) {
-    for (const e of m.errors ?? []) if (e) partes.push(e)
+  const sys = env.message?.system
+  const models = env.message?.model ?? []
+  if (sys && (sys.message || sys.title)) partes.push(sys.message || sys.title || '')
+  for (const m of models) {
+    const erros = (m.errors ?? []).filter(Boolean)
+    if (erros.length) partes.push(...erros)
+    else partes.push(m.field ? `Campo inválido: ${m.field}` : '')
   }
-  return partes.length ? partes.join('; ') : null
+  if (!partes.length && models.length === 0) return null
+  const texto = partes.filter(Boolean).join('; ')
+  return texto || 'O ProDoctor recusou a operação.'
 }
 
 export async function prodoctorRequest<T>(
@@ -65,7 +72,7 @@ export async function prodoctorRequest<T>(
   path: string,
   body?: unknown
 ): Promise<T> {
-  const base = process.env.PRODOCTOR_BASE_URL || PRODOCTOR_BASE_URL
+  const base = (process.env.PRODOCTOR_BASE_URL || PRODOCTOR_BASE_URL).replace(/\/+$/, '')
   let res: Response
   try {
     res = await fetch(`${base}${path}`, {
