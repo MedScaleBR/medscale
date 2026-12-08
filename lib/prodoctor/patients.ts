@@ -28,6 +28,7 @@ export type FindPatientResult = { kind: 'found' | 'created'; codigo: number } | 
 interface PacienteItem {
   codigo?: number | null
   nome?: string | null
+  cpf?: string | null
   dataNascimento?: string | null
 }
 
@@ -82,7 +83,9 @@ export async function findOrCreateProdoctorPatient(
 
   const cpf = input.cpf?.replace(/\D/g, '') ?? ''
   if (cpf.length === 11) {
-    const byCpf = await search(conn, cpf, CAMPO_CPF)
+    // `termo` é busca parcial: só vale o resultado com CPF exatamente igual.
+    const byCpf = (await search(conn, cpf, CAMPO_CPF))
+      .filter(p => (p.cpf ?? '').replace(/\D/g, '') === cpf)
     if (byCpf.length === 1) {
       const codigo = byCpf[0].codigo as number
       await saveLink(supabase, conn, input.patientId, codigo)
@@ -93,7 +96,7 @@ export async function findOrCreateProdoctorPatient(
   // DDD + número, sem o 55
   const full = normalizeBrazilianPhone(input.phone)
   const local = full ? full.slice(2) : input.phone.replace(/\D/g, '')
-  if (local) {
+  if (local && normalizeName(input.fullName)) {
     const wantedName = normalizeName(input.fullName)
     const matches = (await search(conn, local, CAMPO_TELEFONE)).filter(p =>
       normalizeName(p.nome ?? '') === wantedName &&

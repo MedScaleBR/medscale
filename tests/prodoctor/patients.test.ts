@@ -44,7 +44,7 @@ describe('findOrCreateProdoctorPatient', () => {
 
   it('acha por CPF', async () => {
     const m = createSupabaseMock()
-    const spy = api({ cpf: [paciente(11, 'Joao Silva', '20/05/1990')] })
+    const spy = api({ cpf: [{ ...paciente(11, 'Joao Silva', '20/05/1990'), cpf: '123.456.789-01' }] })
     const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, input)
     expect(r).toEqual({ kind: 'found', codigo: 11 })
     const body = JSON.parse(String((spy.mock.calls[0][1] as RequestInit).body))
@@ -93,6 +93,29 @@ describe('findOrCreateProdoctorPatient', () => {
     const up = m.callsTo('prodoctor_patients', 'upsert')
     expect(up).toHaveLength(1)
     expect(up[0].payload).toMatchObject({ workspace_id: 'w1', patient_id: 'p1', paciente_codigo: 88 })
+  })
+
+  it('CPF parcial de outra pessoa não é reaproveitado', async () => {
+    const m = createSupabaseMock()
+    const spy = api({ cpf: [{ ...paciente(12, 'Outro', '01/01/1980'), cpf: '99912345678' }], novo: 60 })
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, { ...input, phone: '' })
+    expect(r).toEqual({ kind: 'created', codigo: 60 })
+    expect(pathsOf(spy).some(p => p.endsWith('/Inserir'))).toBe(true)
+  })
+
+  it('telefone igual com mesmo nome e nascimento diferente cria paciente', async () => {
+    const m = createSupabaseMock()
+    api({ phone: [paciente(32, 'Joao da Silva', '21/05/1990')], novo: 61 })
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, { ...input, cpf: null })
+    expect(r).toEqual({ kind: 'created', codigo: 61 })
+  })
+
+  it('nome vazio nunca reaproveita telefone', async () => {
+    const m = createSupabaseMock()
+    const spy = api({ phone: [paciente(33, '', '20/05/1990')], novo: 62 })
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, { ...input, cpf: null, fullName: '  ' })
+    expect(r).toEqual({ kind: 'created', codigo: 62 })
+    expect(spy.mock.calls.some(c => JSON.parse(String((c[1] as RequestInit).body)).campo === 2)).toBe(false)
   })
 
   it('falha ao gravar o vínculo não lança', async () => {
