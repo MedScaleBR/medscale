@@ -78,6 +78,11 @@ function UnitPanel({
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  const [insurerError, setInsurerError] = useState<string | null>(null)
+  // Fixo no momento em que o painel abre: o carregamento inicial não deve rodar de novo
+  // quando salvar a chave muda unit.connected (senão sobrescreveria as edições).
+  const [initiallyConnected] = useState(unit.connected)
+  const credsDirty = apiKey !== '' || apiPassword !== ''
 
   const base = `/api/prodoctor`
 
@@ -114,16 +119,40 @@ function UnitPanel({
       try {
         const res = await fetch(`${base}/insurer-map/${unit.workspaceId}`)
         const json = await readJson(res)
-        if (!cancelled && res.ok) setInsurers((json.items as InsurerMapItem[]) ?? [])
-      } catch {
-        /* a lista só não aparece */
+        if (!res.ok) throw new Error(String(json.error ?? FALLBACK_ERROR))
+        if (!cancelled) setInsurers((json.items as InsurerMapItem[]) ?? [])
+      } catch (err) {
+        if (!cancelled) setInsurerError(err instanceof Error ? err.message : FALLBACK_ERROR)
       }
-      if (!cancelled && unit.connected) await loadCatalog()
+      if (!cancelled && initiallyConnected) await loadCatalog()
     })()
     return () => {
       cancelled = true
     }
-  }, [base, unit.workspaceId, unit.connected, loadCatalog])
+  }, [base, unit.workspaceId, initiallyConnected, loadCatalog])
+
+  // Chave/senha novas podem apontar para outro contrato: os códigos escolhidos antes deixam de valer.
+  const resetSelections = () => {
+    setLocalCodigo(null)
+    setUsuarioCodigo(null)
+    setParticular(null)
+    setEnabled(false)
+    setCatalogLoaded(false)
+    setLocais([])
+    setUsuarios([])
+    setConvenios([])
+    setTestResult(null)
+    setSaved(false)
+    setInsurers((list) => list.map((i) => ({ ...i, convenioCodigo: null, convenioNome: null })))
+  }
+  const onKeyChange = (v: string) => {
+    setApiKey(v)
+    if (v !== '' && !credsDirty) resetSelections()
+  }
+  const onPasswordChange = (v: string) => {
+    setApiPassword(v)
+    if (v !== '' && !credsDirty) resetSelections()
+  }
 
   const nameOf = (list: CatalogItem[], codigo: number | null) =>
     codigo === null ? null : (list.find((i) => i.codigo === codigo)?.nome ?? null)
@@ -169,13 +198,41 @@ function UnitPanel({
     setBusy('save')
     setError(null)
     try {
-      const dto = await putConnection({})
-      onSaved(dto)
+      if (!credsDirty) {
+        // Credenciais já salvas: só recarrega as listas.
+        await loadCatalog()
+        return
+      }
+      // Credencial nova: zera local, médico, particular e desliga, para nada antigo valer no contrato novo.
+      const dto = await putConnection({
+        localCodigo: null,
+        localNome: null,
+        usuarioCodigo: null,
+        usuarioNome: null,
+        particularConvenioCodigo: null,
+        particularConvenioNome: null,
+        enabled: false,
+      })
       setApiKey('')
       setApiPassword('')
+      onSaved(dto)
+      if (unit.connected) {
+        const res = await fetch(`${base}/insurer-map/${unit.workspaceId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items: insurers.map((i) => ({ insurerId: i.insurerId, convenioCodigo: null, convenioNome: null })),
+          }),
+        })
+        if (!res.ok) {
+          const json = await readJson(res)
+          setError(`Chave salva, mas o mapeamento antigo de convênios não foi limpo: ${String(json.error ?? FALLBACK_ERROR)}`)
+        }
+      }
       await loadCatalog()
     } catch (err) {
       setError(err instanceof Error ? err.message : FALLBACK_ERROR)
+    } finally {
       setBusy(null)
     }
   }
@@ -194,6 +251,10 @@ function UnitPanel({
         particularConvenioNome: nameOf(withCurrent(convenios, particular, unit.particularConvenioNome), particular),
         enabled: external ? false : enabled && localCodigo !== null && usuarioCodigo !== null,
       })
+      // Conexão salva: reflete já na tela, mesmo que o mapeamento falhe abaixo.
+      setApiKey('')
+      setApiPassword('')
+      onSaved(dto)
       if (insurers.length > 0 && catalogLoaded) {
         const res = await fetch(`${base}/insurer-map/${unit.workspaceId}`, {
           method: 'PUT',
@@ -207,12 +268,12 @@ function UnitPanel({
           }),
         })
         const json = await readJson(res)
-        if (!res.ok) throw new Error(String(json.error ?? FALLBACK_ERROR))
+        if (!res.ok) {
+          setError(`Conexão salva, mas o mapeamento de convênios não foi salvo: ${String(json.error ?? FALLBACK_ERROR)}`)
+          return
+        }
       }
-      setApiKey('')
-      setApiPassword('')
       setSaved(true)
-      onSaved(dto)
     } catch (err) {
       setError(err instanceof Error ? err.message : FALLBACK_ERROR)
     } finally {
@@ -232,7 +293,7 @@ function UnitPanel({
   }
 
   const canEnable = localCodigo !== null && usuarioCodigo !== null
-  const hasCreds = unit.connected && catalogLoaded
+  const needsCatalog = !unit.connected || credsDirty || !catalogLoaded
   const localItems = withCurrent(locais, localCodigo, unit.localNome)
   const usuarioItems = withCurrent(usuarios, usuarioCodigo, unit.usuarioNome)
   const convenioItems = withCurrent(convenios, particular, unit.particularConvenioNome)
@@ -253,7 +314,7 @@ function UnitPanel({
             autoComplete="off"
             value={apiKey}
             placeholder={keyPlaceholder}
-            onChange={(e) => setApiKey(e.target.value)}
+            onChange={(e) => onKeyChange(e.target.value)}
           />
         </div>
         <div className="space-y-1.5">
@@ -264,7 +325,7 @@ function UnitPanel({
             autoComplete="new-password"
             value={apiPassword}
             placeholder={unit.connected ? '•••• — deixe em branco para manter' : ''}
-            onChange={(e) => setApiPassword(e.target.value)}
+            onChange={(e) => onPasswordChange(e.target.value)}
           />
         </div>
       </div>
@@ -273,7 +334,7 @@ function UnitPanel({
         <Button type="button" variant="outline" size="sm" onClick={test} disabled={busy !== null || (!unit.connected && (!apiKey || !apiPassword))}>
           {busy === 'test' ? 'Testando...' : 'Testar conexão'}
         </Button>
-        {!hasCreds && (
+        {needsCatalog && (
           <Button
             type="button"
             variant="outline"
@@ -281,7 +342,7 @@ function UnitPanel({
             onClick={saveCredentialsAndLoad}
             disabled={busy !== null || (!unit.connected && (!apiKey || !apiPassword))}
           >
-            Salvar chave e carregar médicos
+            {credsDirty || !unit.connected ? 'Salvar chave e carregar médicos' : 'Carregar médicos e convênios'}
           </Button>
         )}
         {testResult && (
@@ -332,6 +393,11 @@ function UnitPanel({
         </Select>
       </div>
 
+      {insurerError && (
+        <p className="text-xs text-red-600">
+          Não foi possível carregar os convênios: {friendlyErrorMessage(insurerError, FALLBACK_ERROR)}
+        </p>
+      )}
       {insurers.length > 0 && (
         <div>
           <Label>Convênios</Label>
@@ -367,7 +433,7 @@ function UnitPanel({
         </p>
       ) : (
         <div className="flex items-center gap-3">
-          <Switch checked={enabled && canEnable} onCheckedChange={setEnabled} disabled={!canEnable} />
+          <Switch checked={enabled && canEnable} onCheckedChange={setEnabled} disabled={!canEnable || busy !== null || credsDirty} />
           <span className="text-sm text-gray-700">Usar o ProDoctor nesta unidade</span>
           {!canEnable && <span className="text-xs text-gray-400">Escolha o local e o médico para ligar.</span>}
         </div>
@@ -385,7 +451,7 @@ function UnitPanel({
           type="button"
           size="sm"
           onClick={save}
-          disabled={busy !== null}
+          disabled={busy !== null || credsDirty}
           className="bg-[var(--cyan)] text-[var(--navy-dark)] hover:bg-[var(--cyan-dark)]"
         >
           {busy === 'save' ? 'Salvando...' : 'Salvar'}
