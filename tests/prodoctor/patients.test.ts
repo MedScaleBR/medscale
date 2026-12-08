@@ -1,0 +1,103 @@
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { createSupabaseMock } from '../helpers/supabase-mock'
+import { findOrCreateProdoctorPatient, type ProdoctorPatientInput } from '@/lib/prodoctor/patients'
+import type { ProdoctorConnection } from '@/lib/prodoctor/connection'
+
+const conn: ProdoctorConnection = {
+  workspaceId: 'w1', enabled: true, apiKey: 'k', apiPassword: 'p',
+  localCodigo: 3, usuarioCodigo: 7, particularConvenioCodigo: null,
+}
+const input: ProdoctorPatientInput = {
+  patientId: 'p1', fullName: 'João da Silva', birthDate: '1990-05-20',
+  phone: '5561995704956', cpf: '12345678901', email: 'j@x.com',
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const asAdmin = (m: ReturnType<typeof createSupabaseMock>) => m.client as any
+
+/** Responde por rota: busca (Pacientes) e inserção (Pacientes/Inserir). */
+function api(opts: { cpf?: unknown[]; phone?: unknown[]; novo?: number }) {
+  return vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
+    const body = JSON.parse(String((init as RequestInit).body))
+    const path = String(url)
+    if (path.endsWith('/Pacientes/Inserir')) {
+      return new Response(JSON.stringify({ payload: { paciente: { codigo: opts.novo ?? 99 } } }), { status: 200 })
+    }
+    const lista = body.campo === 1 ? opts.cpf ?? [] : opts.phone ?? []
+    return new Response(JSON.stringify({ payload: { pacientes: lista } }), { status: 200 })
+  })
+}
+
+const paciente = (codigo: number, nome: string, nasc: string) => ({ codigo, nome, dataNascimento: nasc, cpf: null })
+const pathsOf = (spy: ReturnType<typeof api>) => spy.mock.calls.map(c => String(c[0]))
+
+afterEach(() => vi.restoreAllMocks())
+
+describe('findOrCreateProdoctorPatient', () => {
+  it('usa código já guardado sem chamar a API', async () => {
+    const m = createSupabaseMock({ prodoctor_patients: { select: { data: { paciente_codigo: 55 } } } })
+    const spy = api({})
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, input)
+    expect(r).toEqual({ kind: 'found', codigo: 55 })
+    expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('acha por CPF', async () => {
+    const m = createSupabaseMock()
+    const spy = api({ cpf: [paciente(11, 'Joao Silva', '20/05/1990')] })
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, input)
+    expect(r).toEqual({ kind: 'found', codigo: 11 })
+    const body = JSON.parse(String((spy.mock.calls[0][1] as RequestInit).body))
+    expect(body).toMatchObject({ termo: '12345678901', campo: 1 })
+    expect(m.callsTo('prodoctor_patients', 'upsert')[0].payload).toMatchObject({
+      workspace_id: 'w1', patient_id: 'p1', paciente_codigo: 11,
+    })
+  })
+
+  it('telefone igual com nome e nascimento iguais reaproveita', async () => {
+    const m = createSupabaseMock()
+    const spy = api({ phone: [paciente(21, '  JOAO  da silva ', '20/05/1990')] })
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, { ...input, cpf: null })
+    expect(r).toEqual({ kind: 'found', codigo: 21 })
+    const body = JSON.parse(String((spy.mock.calls[0][1] as RequestInit).body))
+    expect(body).toMatchObject({ termo: '61995704956', campo: 2 })
+    expect(pathsOf(spy).some(p => p.endsWith('/Inserir'))).toBe(false)
+  })
+
+  it('telefone igual com nome diferente cria paciente', async () => {
+    const m = createSupabaseMock()
+    const spy = api({ phone: [paciente(31, 'Maria da Silva', '20/05/1990')], novo: 77 })
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, { ...input, cpf: null })
+    expect(r).toEqual({ kind: 'created', codigo: 77 })
+    const call = spy.mock.calls.find(c => String(c[0]).endsWith('/Pacientes/Inserir'))!
+    const body = JSON.parse(String((call[1] as RequestInit).body))
+    expect(body.paciente).toMatchObject({
+      nome: 'João da Silva', dataNascimento: '20/05/1990', correioEletronico: 'j@x.com',
+      telefone1: { numero: '61995704956' },
+    })
+  })
+
+  it('dois resultados que batem devolve ambiguous', async () => {
+    const m = createSupabaseMock()
+    const spy = api({ phone: [paciente(41, 'Joao da Silva', '20/05/1990'), paciente(42, 'João da Silva', '20/05/1990')] })
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, { ...input, cpf: null })
+    expect(r).toEqual({ kind: 'ambiguous' })
+    expect(pathsOf(spy).some(p => p.endsWith('/Inserir'))).toBe(false)
+    expect(m.callsTo('prodoctor_patients', 'upsert')).toHaveLength(0)
+  })
+
+  it('grava prodoctor_patients após criar', async () => {
+    const m = createSupabaseMock()
+    api({ novo: 88 })
+    await findOrCreateProdoctorPatient(asAdmin(m), conn, input)
+    const up = m.callsTo('prodoctor_patients', 'upsert')
+    expect(up).toHaveLength(1)
+    expect(up[0].payload).toMatchObject({ workspace_id: 'w1', patient_id: 'p1', paciente_codigo: 88 })
+  })
+
+  it('falha ao gravar o vínculo não lança', async () => {
+    const m = createSupabaseMock({ prodoctor_patients: { upsert: { error: { message: 'x' } } } })
+    api({ novo: 5 })
+    await expect(findOrCreateProdoctorPatient(asAdmin(m), conn, input)).resolves.toEqual({ kind: 'created', codigo: 5 })
+  })
+})
