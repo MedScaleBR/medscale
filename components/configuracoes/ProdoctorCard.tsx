@@ -7,6 +7,13 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { friendlyErrorMessage } from '@/lib/friendly-errors'
+import {
+  credentialsEditTransition,
+  lastErrorText,
+  type CardSelections,
+  type CatalogItem,
+  type InsurerMapItem,
+} from '@/lib/prodoctor/card-state'
 
 export interface ProdoctorUnit {
   workspaceId: string
@@ -25,18 +32,6 @@ export interface ProdoctorUnit {
   lastError: string | null
   lastErrorAt: string | null
   lastOkAt: string | null
-}
-
-interface CatalogItem {
-  codigo: number
-  nome: string
-}
-
-interface InsurerMapItem {
-  insurerId: string
-  insurerName: string
-  convenioCodigo: number | null
-  convenioNome: string | null
 }
 
 const NONE = '__none__'
@@ -79,6 +74,8 @@ function UnitPanel({
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [insurerError, setInsurerError] = useState<string | null>(null)
+  // Escolhas de antes de começar a digitar chave/senha: voltam se os dois campos forem apagados.
+  const [snapshot, setSnapshot] = useState<CardSelections | null>(null)
   // Fixo no momento em que o painel abre: o carregamento inicial não deve rodar de novo
   // quando salvar a chave muda unit.connected (senão sobrescreveria as edições).
   const [initiallyConnected] = useState(unit.connected)
@@ -120,7 +117,13 @@ function UnitPanel({
         const res = await fetch(`${base}/insurer-map/${unit.workspaceId}`)
         const json = await readJson(res)
         if (!res.ok) throw new Error(String(json.error ?? FALLBACK_ERROR))
-        if (!cancelled) setInsurers((json.items as InsurerMapItem[]) ?? [])
+        if (!cancelled) {
+          const items = (json.items as InsurerMapItem[]) ?? []
+          setInsurers(items)
+          setInsurerError(null)
+          // Chegou depois de começar a digitar: a cópia guardada fica com o mapeamento real.
+          setSnapshot((s) => (s ? { ...s, insurers: items } : s))
+        }
       } catch (err) {
         if (!cancelled) setInsurerError(err instanceof Error ? err.message : FALLBACK_ERROR)
       }
@@ -131,28 +134,40 @@ function UnitPanel({
     }
   }, [base, unit.workspaceId, initiallyConnected, loadCatalog])
 
-  // Chave/senha novas podem apontar para outro contrato: os códigos escolhidos antes deixam de valer.
-  const resetSelections = () => {
-    setLocalCodigo(null)
-    setUsuarioCodigo(null)
-    setParticular(null)
-    setEnabled(false)
-    setCatalogLoaded(false)
-    setLocais([])
-    setUsuarios([])
-    setConvenios([])
-    setTestResult(null)
-    setSaved(false)
-    setInsurers((list) => list.map((i) => ({ ...i, convenioCodigo: null, convenioNome: null })))
+  const applySelections = (s: CardSelections) => {
+    setLocalCodigo(s.localCodigo)
+    setUsuarioCodigo(s.usuarioCodigo)
+    setParticular(s.particular)
+    setEnabled(s.enabled)
+    setCatalogLoaded(s.catalogLoaded)
+    setLocais(s.locais)
+    setUsuarios(s.usuarios)
+    setConvenios(s.convenios)
+    setInsurers(s.insurers)
   }
-  const onKeyChange = (v: string) => {
-    setApiKey(v)
-    if (v !== '' && !credsDirty) resetSelections()
+  // Chave/senha novas podem apontar para outro contrato: os códigos escolhidos antes
+  // deixam de valer. Apagar os dois campos devolve as escolhas de antes.
+  const onCredentialsChange = (nextKey: string, nextPassword: string) => {
+    setApiKey(nextKey)
+    setApiPassword(nextPassword)
+    const current: CardSelections = {
+      localCodigo, usuarioCodigo, particular, enabled, catalogLoaded, locais, usuarios, convenios, insurers,
+    }
+    const next = credentialsEditTransition({
+      wasDirty: credsDirty,
+      isDirty: nextKey !== '' || nextPassword !== '',
+      current,
+      snapshot,
+    })
+    if (next.selections !== current) {
+      applySelections(next.selections)
+      setTestResult(null)
+      setSaved(false)
+    }
+    setSnapshot(next.snapshot)
   }
-  const onPasswordChange = (v: string) => {
-    setApiPassword(v)
-    if (v !== '' && !credsDirty) resetSelections()
-  }
+  const onKeyChange = (v: string) => onCredentialsChange(v, apiPassword)
+  const onPasswordChange = (v: string) => onCredentialsChange(apiKey, v)
 
   const nameOf = (list: CatalogItem[], codigo: number | null) =>
     codigo === null ? null : (list.find((i) => i.codigo === codigo)?.nome ?? null)
@@ -215,6 +230,7 @@ function UnitPanel({
       })
       setApiKey('')
       setApiPassword('')
+      setSnapshot(null)
       onSaved(dto)
       if (unit.connected) {
         const res = await fetch(`${base}/insurer-map/${unit.workspaceId}`, {
@@ -272,6 +288,7 @@ function UnitPanel({
           setError(`Conexão salva, mas o mapeamento de convênios não foi salvo: ${String(json.error ?? FALLBACK_ERROR)}`)
           return
         }
+        setInsurerError(null)
       }
       setSaved(true)
     } catch (err) {
@@ -441,7 +458,7 @@ function UnitPanel({
 
       {unit.lastError && (
         <p className="text-xs text-red-600">
-          Último erro: {unit.lastError}
+          Último erro: {lastErrorText(unit.lastError)}
           {unit.lastErrorAt && ` (${new Date(unit.lastErrorAt).toLocaleString('pt-BR')})`}
         </p>
       )}
@@ -499,7 +516,7 @@ export function ProdoctorCard() {
       <div className="mt-3 space-y-3">
         {(units ?? []).map((u) => {
           const status = u.lastError
-            ? { dot: 'bg-red-500', text: `Erro: ${u.lastError}` }
+            ? { dot: 'bg-red-500', text: `Erro: ${lastErrorText(u.lastError)}` }
             : u.enabled
               ? { dot: 'bg-green-500', text: `Conectado · ${u.usuarioNome ?? 'sem médico'} · ${u.localNome ?? 'sem local'}` }
               : u.connected
