@@ -1,0 +1,462 @@
+'use client'
+
+import { useCallback, useEffect, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { friendlyErrorMessage } from '@/lib/friendly-errors'
+
+export interface ProdoctorUnit {
+  workspaceId: string
+  name: string
+  schedulingMode: string
+  isOutsourced: boolean
+  connected: boolean
+  enabled: boolean
+  apiKeyLast4: string | null
+  localCodigo: number | null
+  localNome: string | null
+  usuarioCodigo: number | null
+  usuarioNome: string | null
+  particularConvenioCodigo: number | null
+  particularConvenioNome: string | null
+  lastError: string | null
+  lastErrorAt: string | null
+  lastOkAt: string | null
+}
+
+interface CatalogItem {
+  codigo: number
+  nome: string
+}
+
+interface InsurerMapItem {
+  insurerId: string
+  insurerName: string
+  convenioCodigo: number | null
+  convenioNome: string | null
+}
+
+const NONE = '__none__'
+const FALLBACK_ERROR = 'Não foi possível concluir esta ação. Tente novamente.'
+
+const isExternal = (u: ProdoctorUnit) => u.schedulingMode === 'external' || u.isOutsourced
+
+async function readJson(res: Response) {
+  return (await res.json().catch(() => ({}))) as Record<string, unknown>
+}
+
+function withCurrent(items: CatalogItem[], codigo: number | null, nome: string | null): CatalogItem[] {
+  if (codigo === null || items.some((i) => i.codigo === codigo)) return items
+  return [{ codigo, nome: nome ?? `Código ${codigo}` }, ...items]
+}
+
+function UnitPanel({
+  unit,
+  onSaved,
+  onClose,
+}: {
+  unit: ProdoctorUnit
+  onSaved: (u: ProdoctorUnit) => void
+  onClose: () => void
+}) {
+  const external = isExternal(unit)
+  const [apiKey, setApiKey] = useState('')
+  const [apiPassword, setApiPassword] = useState('')
+  const [locais, setLocais] = useState<CatalogItem[]>([])
+  const [usuarios, setUsuarios] = useState<CatalogItem[]>([])
+  const [convenios, setConvenios] = useState<CatalogItem[]>([])
+  const [catalogLoaded, setCatalogLoaded] = useState(false)
+  const [insurers, setInsurers] = useState<InsurerMapItem[]>([])
+  const [localCodigo, setLocalCodigo] = useState<number | null>(unit.localCodigo)
+  const [usuarioCodigo, setUsuarioCodigo] = useState<number | null>(unit.usuarioCodigo)
+  const [particular, setParticular] = useState<number | null>(unit.particularConvenioCodigo)
+  const [enabled, setEnabled] = useState(unit.enabled)
+  const [busy, setBusy] = useState<'test' | 'save' | 'catalog' | null>(null)
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [saved, setSaved] = useState(false)
+
+  const base = `/api/prodoctor`
+
+  const fetchCatalog = useCallback(
+    async (kind: 'locais' | 'usuarios' | 'convenios') => {
+      const res = await fetch(`${base}/catalog/${unit.workspaceId}?kind=${kind}`)
+      const json = await readJson(res)
+      if (!res.ok) throw new Error(String(json.error ?? FALLBACK_ERROR))
+      return (json.items as CatalogItem[]) ?? []
+    },
+    [base, unit.workspaceId],
+  )
+
+  const loadCatalog = useCallback(async () => {
+    setBusy('catalog')
+    setError(null)
+    try {
+      const [l, u, c] = await Promise.all([fetchCatalog('locais'), fetchCatalog('usuarios'), fetchCatalog('convenios')])
+      setLocais(l)
+      setUsuarios(u)
+      setConvenios(c)
+      setCatalogLoaded(true)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : FALLBACK_ERROR)
+    } finally {
+      setBusy(null)
+    }
+  }, [fetchCatalog])
+
+  // Mapeamento de convênios (lista do MedScale) e, se já há credenciais salvas, o catálogo.
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await fetch(`${base}/insurer-map/${unit.workspaceId}`)
+        const json = await readJson(res)
+        if (!cancelled && res.ok) setInsurers((json.items as InsurerMapItem[]) ?? [])
+      } catch {
+        /* a lista só não aparece */
+      }
+      if (!cancelled && unit.connected) await loadCatalog()
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [base, unit.workspaceId, unit.connected, loadCatalog])
+
+  const nameOf = (list: CatalogItem[], codigo: number | null) =>
+    codigo === null ? null : (list.find((i) => i.codigo === codigo)?.nome ?? null)
+
+  const test = async () => {
+    setBusy('test')
+    setError(null)
+    setTestResult(null)
+    try {
+      const res = await fetch(`${base}/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ workspaceId: unit.workspaceId, apiKey, apiPassword }),
+      })
+      const json = await readJson(res)
+      if (!res.ok) throw new Error(String(json.error ?? FALLBACK_ERROR))
+      if (json.ok === true) {
+        setLocais((json.locais as CatalogItem[]) ?? [])
+        setTestResult({ ok: true, text: 'Conectado ao contrato.' })
+      } else {
+        setTestResult({ ok: false, text: friendlyErrorMessage(String(json.error ?? ''), 'A conexão não funcionou. Confira a chave, a senha e as permissões.') })
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : FALLBACK_ERROR)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const putConnection = async (extra: Record<string, unknown>) => {
+    const res = await fetch(`${base}/connections/${unit.workspaceId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiKey, apiPassword, ...extra }),
+    })
+    const json = await readJson(res)
+    if (!res.ok) throw new Error(String(json.error ?? FALLBACK_ERROR))
+    return json as unknown as ProdoctorUnit
+  }
+
+  // As listas de médico e convênios exigem credenciais salvas: salva só a chave e carrega.
+  const saveCredentialsAndLoad = async () => {
+    setBusy('save')
+    setError(null)
+    try {
+      const dto = await putConnection({})
+      onSaved(dto)
+      setApiKey('')
+      setApiPassword('')
+      await loadCatalog()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : FALLBACK_ERROR)
+      setBusy(null)
+    }
+  }
+
+  const save = async () => {
+    setBusy('save')
+    setError(null)
+    setSaved(false)
+    try {
+      const dto = await putConnection({
+        localCodigo,
+        localNome: nameOf(withCurrent(locais, localCodigo, unit.localNome), localCodigo),
+        usuarioCodigo,
+        usuarioNome: nameOf(withCurrent(usuarios, usuarioCodigo, unit.usuarioNome), usuarioCodigo),
+        particularConvenioCodigo: particular,
+        particularConvenioNome: nameOf(withCurrent(convenios, particular, unit.particularConvenioNome), particular),
+        enabled: external ? false : enabled && localCodigo !== null && usuarioCodigo !== null,
+      })
+      if (insurers.length > 0 && catalogLoaded) {
+        const res = await fetch(`${base}/insurer-map/${unit.workspaceId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            items: insurers.map((i) => ({
+              insurerId: i.insurerId,
+              convenioCodigo: i.convenioCodigo,
+              convenioNome: i.convenioNome,
+            })),
+          }),
+        })
+        const json = await readJson(res)
+        if (!res.ok) throw new Error(String(json.error ?? FALLBACK_ERROR))
+      }
+      setApiKey('')
+      setApiPassword('')
+      setSaved(true)
+      onSaved(dto)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : FALLBACK_ERROR)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const setInsurerConvenio = (insurerId: string, value: string) => {
+    const codigo = value === NONE ? null : Number(value)
+    setInsurers((list) =>
+      list.map((i) =>
+        i.insurerId === insurerId
+          ? { ...i, convenioCodigo: codigo, convenioNome: nameOf(convenios, codigo) }
+          : i,
+      ),
+    )
+  }
+
+  const canEnable = localCodigo !== null && usuarioCodigo !== null
+  const hasCreds = unit.connected && catalogLoaded
+  const localItems = withCurrent(locais, localCodigo, unit.localNome)
+  const usuarioItems = withCurrent(usuarios, usuarioCodigo, unit.usuarioNome)
+  const convenioItems = withCurrent(convenios, particular, unit.particularConvenioNome)
+  const keyPlaceholder = unit.apiKeyLast4 ? `••••${unit.apiKeyLast4} — deixe em branco para manter` : ''
+
+  return (
+    <div className="mt-3 space-y-4 rounded-lg border border-[var(--navy-06)] bg-gray-50/50 p-4">
+      <p className="text-xs text-gray-500">
+        No ProDoctor, crie a chave da API Aberta e dê a ela as permissões Acessar, Incluir e Alterar na Agenda.
+      </p>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor={`pd-key-${unit.workspaceId}`}>Chave da API</Label>
+          <Input
+            id={`pd-key-${unit.workspaceId}`}
+            type="password"
+            autoComplete="off"
+            value={apiKey}
+            placeholder={keyPlaceholder}
+            onChange={(e) => setApiKey(e.target.value)}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`pd-pass-${unit.workspaceId}`}>Senha da chave</Label>
+          <Input
+            id={`pd-pass-${unit.workspaceId}`}
+            type="password"
+            autoComplete="new-password"
+            value={apiPassword}
+            placeholder={unit.connected ? '•••• — deixe em branco para manter' : ''}
+            onChange={(e) => setApiPassword(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="button" variant="outline" size="sm" onClick={test} disabled={busy !== null || (!unit.connected && (!apiKey || !apiPassword))}>
+          {busy === 'test' ? 'Testando...' : 'Testar conexão'}
+        </Button>
+        {!hasCreds && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={saveCredentialsAndLoad}
+            disabled={busy !== null || (!unit.connected && (!apiKey || !apiPassword))}
+          >
+            Salvar chave e carregar médicos
+          </Button>
+        )}
+        {testResult && (
+          <span className={`text-xs ${testResult.ok ? 'text-green-600' : 'text-red-600'}`}>
+            {testResult.ok ? '✓ ' : ''}{testResult.text}
+          </span>
+        )}
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label>Local ProDoctor</Label>
+          <Select
+            value={localCodigo === null ? null : String(localCodigo)}
+            onValueChange={(v) => v && setLocalCodigo(Number(v))}
+          >
+            <SelectTrigger className="w-full"><SelectValue placeholder="Escolha o local" /></SelectTrigger>
+            <SelectContent>
+              {localItems.map((i) => <SelectItem key={i.codigo} value={String(i.codigo)}>{i.nome}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
+          <Label>Médico</Label>
+          <Select
+            value={usuarioCodigo === null ? null : String(usuarioCodigo)}
+            onValueChange={(v) => v && setUsuarioCodigo(Number(v))}
+          >
+            <SelectTrigger className="w-full"><SelectValue placeholder={catalogLoaded ? 'Escolha o médico' : 'Salve a chave para listar'} /></SelectTrigger>
+            <SelectContent>
+              {usuarioItems.map((i) => <SelectItem key={i.codigo} value={String(i.codigo)}>{i.nome}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <Label>Particular é o convênio</Label>
+        <Select
+          value={particular === null ? NONE : String(particular)}
+          onValueChange={(v) => v && setParticular(v === NONE ? null : Number(v))}
+        >
+          <SelectTrigger className="w-full sm:w-80"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NONE}>— não definido</SelectItem>
+            {convenioItems.map((i) => <SelectItem key={i.codigo} value={String(i.codigo)}>{i.nome}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {insurers.length > 0 && (
+        <div>
+          <Label>Convênios</Label>
+          {!catalogLoaded && <p className="mt-1 text-xs text-gray-400">Salve a chave para listar os convênios do ProDoctor.</p>}
+          {catalogLoaded && (
+            <div className="mt-2 space-y-2">
+              {insurers.map((i) => (
+                <div key={i.insurerId} className="flex flex-wrap items-center gap-2">
+                  <span className="w-44 shrink-0 truncate text-xs font-medium text-gray-600">{i.insurerName}</span>
+                  <span className="text-xs text-gray-400">→</span>
+                  <Select
+                    value={i.convenioCodigo === null ? NONE : String(i.convenioCodigo)}
+                    onValueChange={(v) => v && setInsurerConvenio(i.insurerId, v)}
+                  >
+                    <SelectTrigger className="w-64"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>— não atende pelo ProDoctor</SelectItem>
+                      {withCurrent(convenios, i.convenioCodigo, i.convenioNome).map((c) => (
+                        <SelectItem key={c.codigo} value={String(c.codigo)}>{c.nome}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {external ? (
+        <p className="text-xs text-gray-500">
+          Esta unidade usa agenda externa ou agendamento terceirizado, por isso o ProDoctor não pode ser ligado nela.
+        </p>
+      ) : (
+        <div className="flex items-center gap-3">
+          <Switch checked={enabled && canEnable} onCheckedChange={setEnabled} disabled={!canEnable} />
+          <span className="text-sm text-gray-700">Usar o ProDoctor nesta unidade</span>
+          {!canEnable && <span className="text-xs text-gray-400">Escolha o local e o médico para ligar.</span>}
+        </div>
+      )}
+
+      {unit.lastError && (
+        <p className="text-xs text-red-600">
+          Último erro: {unit.lastError}
+          {unit.lastErrorAt && ` (${new Date(unit.lastErrorAt).toLocaleString('pt-BR')})`}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="button"
+          size="sm"
+          onClick={save}
+          disabled={busy !== null}
+          className="bg-[var(--cyan)] text-[var(--navy-dark)] hover:bg-[var(--cyan-dark)]"
+        >
+          {busy === 'save' ? 'Salvando...' : 'Salvar'}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={busy !== null}>Fechar</Button>
+        {saved && <span className="text-xs text-green-600">Salvo com sucesso.</span>}
+        {error && <span className="text-xs text-red-600">{friendlyErrorMessage(error, FALLBACK_ERROR)}</span>}
+      </div>
+    </div>
+  )
+}
+
+export function ProdoctorCard() {
+  const [units, setUnits] = useState<ProdoctorUnit[] | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [openId, setOpenId] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const res = await fetch('/api/prodoctor/connections')
+        const json = await readJson(res)
+        if (!res.ok) throw new Error(String(json.error ?? FALLBACK_ERROR))
+        if (!cancelled) setUnits((json.units as ProdoctorUnit[]) ?? [])
+      } catch (err) {
+        if (!cancelled) setLoadError(err instanceof Error ? err.message : FALLBACK_ERROR)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const update = (u: ProdoctorUnit) => setUnits((list) => (list ?? []).map((x) => (x.workspaceId === u.workspaceId ? u : x)))
+
+  return (
+    <div className="rounded-xl border border-[var(--navy-06)] bg-white p-6 shadow-[var(--shadow-sm)]">
+      <h2 className="text-sm font-medium text-gray-900">ProDoctor</h2>
+      <p className="mt-0.5 text-xs text-gray-400">Use a agenda do ProDoctor como agenda oficial da Clara.</p>
+
+      {loadError && <p className="mt-3 text-xs text-red-500">{friendlyErrorMessage(loadError, FALLBACK_ERROR)}</p>}
+      {!units && !loadError && <p className="mt-3 text-xs text-gray-400">Carregando unidades…</p>}
+
+      <div className="mt-3 space-y-3">
+        {(units ?? []).map((u) => {
+          const status = u.lastError
+            ? { dot: 'bg-red-500', text: `Erro: ${u.lastError}` }
+            : u.enabled
+              ? { dot: 'bg-green-500', text: `Conectado · ${u.usuarioNome ?? 'sem médico'} · ${u.localNome ?? 'sem local'}` }
+              : u.connected
+                ? { dot: 'bg-amber-400', text: 'Chave salva, integração desligada' }
+                : { dot: 'bg-gray-300', text: 'Não conectado' }
+          return (
+            <div key={u.workspaceId}>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="w-40 shrink-0 truncate text-xs font-medium text-gray-600">{u.name}</span>
+                <span className="flex min-w-0 flex-1 items-center gap-2 text-xs text-gray-500">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${status.dot}`} />
+                  <span className="truncate">{status.text}</span>
+                </span>
+                <Button type="button" variant="outline" size="sm" onClick={() => setOpenId(openId === u.workspaceId ? null : u.workspaceId)}>
+                  {openId === u.workspaceId ? 'Fechar' : u.connected ? 'Editar' : 'Conectar'}
+                </Button>
+              </div>
+              {openId === u.workspaceId && <UnitPanel key={u.workspaceId} unit={u} onSaved={update} onClose={() => setOpenId(null)} />}
+            </div>
+          )
+        })}
+        {units && units.length === 0 && <p className="text-xs text-gray-400">Nenhuma unidade ativa.</p>}
+      </div>
+    </div>
+  )
+}

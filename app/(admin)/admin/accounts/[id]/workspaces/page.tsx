@@ -37,6 +37,7 @@ export default async function AdminAccountWorkspacesPage({ params }: { params: P
     { data: presetRows },
     { data: emailRows, error: emailsError },
     { data: botConfigRow },
+    { data: prodoctorRows },
   ] = await Promise.all([
     supabase.from('accounts').select('id, name').eq('id', id).single(),
     supabase
@@ -52,6 +53,8 @@ export default async function AdminAccountWorkspacesPage({ params }: { params: P
     supabase.from('workspaces').select('id, notification_emails').eq('account_id', id),
     // bot_config não tem policy de staff MedScale: leitura pelo service role.
     createAdminClient().from('bot_config').select('*').eq('account_id', id).maybeSingle(),
+    // prodoctor_connections não tem policy: service role, só colunas seguras.
+    createAdminClient().from('prodoctor_connections').select('workspace_id, enabled, last_error').eq('account_id', id),
   ])
   const emailsById = new Map(
     (emailsError ? [] : (emailRows ?? [])).map((r) => [r.id, (r as { notification_emails?: string[] | null }).notification_emails ?? []])
@@ -102,6 +105,27 @@ export default async function AdminAccountWorkspacesPage({ params }: { params: P
         <h1 className="text-xl font-medium text-gray-900">Unidades</h1>
         <p className="text-sm text-gray-400">Workspaces da account {account.name}.</p>
       </div>
+
+      {(prodoctorRows ?? []).length > 0 && (
+        <section className="rounded-xl border border-[var(--navy-06)] bg-white p-4 shadow-[var(--shadow-sm)]">
+          <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-gray-500">ProDoctor</h2>
+          <ul className="space-y-1.5 text-sm">
+            {(workspaces ?? []).flatMap((w) => {
+              const pd = (prodoctorRows ?? []).find((r) => r.workspace_id === w.id)
+              if (!pd) return []
+              return [
+                <li key={w.id} className="flex flex-wrap items-center gap-2">
+                  <span className="text-gray-900">{w.name}</span>
+                  <span className="rounded-full bg-[var(--navy-06)] px-2 py-0.5 text-xs text-gray-600">
+                    ProDoctor{pd.enabled ? '' : ' (desligado)'}
+                  </span>
+                  {pd.last_error && <span className="text-xs text-red-600">Último erro: {pd.last_error}</span>}
+                </li>,
+              ]
+            })}
+          </ul>
+        </section>
+      )}
 
       <WorkspacesClient
         initialWorkspaces={workspaces ?? []}

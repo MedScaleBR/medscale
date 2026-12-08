@@ -2,14 +2,22 @@ import { INTAKE_FIELD_LABELS, SCHEDULING_MODE_SUMMARY, type WorkspaceBotSettings
 
 // Resumo somente leitura para owner/admin do cliente. Sem as instruções nem os
 // metadados de alteração — isso fica em /admin, com a equipe MedScale.
-export function UnitBotSummary({ settings }: { settings: Pick<WorkspaceBotSettings, 'schedulingMode' | 'intakeFields'> }) {
+export function UnitBotSummary({
+  settings,
+  prodoctor = null,
+}: {
+  settings: Pick<WorkspaceBotSettings, 'schedulingMode' | 'intakeFields'>
+  prodoctor?: { usuarioNome: string } | null
+}) {
   return (
     <section className="rounded-xl border border-[var(--navy-06)] bg-white p-6 shadow-[var(--shadow-sm)]">
       <h2 className="mb-4 text-xs font-medium uppercase tracking-wide text-gray-500">Como a Clara atende nesta unidade</h2>
       <dl className="space-y-3 text-sm">
         <div>
           <dt className="text-gray-500">Agenda</dt>
-          <dd className="text-gray-900">{SCHEDULING_MODE_SUMMARY[settings.schedulingMode]}</dd>
+          <dd className="text-gray-900">
+            {prodoctor ? `ProDoctor (${prodoctor.usuarioNome})` : SCHEDULING_MODE_SUMMARY[settings.schedulingMode]}
+          </dd>
         </div>
         <div>
           <dt className="text-gray-500">Dados que ela pede</dt>
