@@ -3,9 +3,18 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createSupabaseMock, filterValue, type SupabaseMock } from '../helpers/supabase-mock'
 
-const g = vi.hoisted(() => ({ supabase: null as unknown as SupabaseMock, redirect: vi.fn(), role: 'owner' }))
+const g = vi.hoisted(() => ({
+  supabase: null as unknown as SupabaseMock,
+  admin: null as unknown as SupabaseMock,
+  redirect: vi.fn(),
+  role: 'owner',
+}))
 vi.mock('next/navigation', () => ({ redirect: g.redirect, notFound: () => { throw new Error('Not found') } }))
-vi.mock('@/lib/supabase/server', () => ({ createClient: async () => g.supabase.client }))
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: async () => g.supabase.client,
+  // Leitura de prodoctor_connections (service role): sem conexão por padrão.
+  createAdminClient: () => g.admin.client,
+}))
 vi.mock('@/lib/session/server', () => ({
   resolveActiveSession: async () => ({
     workspaceId: 'w1',
@@ -32,6 +41,7 @@ describe('expediente por local', () => {
   beforeEach(() => {
     g.role = 'owner'
     g.redirect.mockClear()
+    g.admin = createSupabaseMock({ prodoctor_connections: { select: { data: null, error: null } } })
     g.supabase = createSupabaseMock({
       workspaces: { select: { data: { id: 'w2', name: 'Zona Sul' } } },
       availability_rules: { select: { data: [rules[1]] } },

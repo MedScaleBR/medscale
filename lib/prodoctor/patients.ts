@@ -55,13 +55,22 @@ async function search(conn: ProdoctorConnection, termo: string, campo: number): 
   return (payload?.pacientes ?? []).filter(p => typeof p.codigo === 'number')
 }
 
-/** Grava o vínculo; falha só é registrada (sem dados do paciente). */
-async function saveLink(supabase: SupabaseAdmin, conn: ProdoctorConnection, patientId: string, codigo: number) {
+/**
+ * Grava o vínculo junto com o nome normalizado e o nascimento usados, para só
+ * reaproveitá-lo quando a mesma pessoa voltar. Falha só é registrada (sem dados do paciente).
+ */
+async function saveLink(supabase: SupabaseAdmin, conn: ProdoctorConnection, input: ProdoctorPatientInput, codigo: number) {
   try {
     const { error } = await supabase
       .from('prodoctor_patients')
       .upsert(
-        { workspace_id: conn.workspaceId, patient_id: patientId, paciente_codigo: codigo },
+        {
+          workspace_id: conn.workspaceId,
+          patient_id: input.patientId,
+          paciente_codigo: codigo,
+          nome_normalizado: normalizeName(input.fullName),
+          data_nascimento: input.birthDate,
+        },
         { onConflict: 'workspace_id,patient_id' },
       )
     if (error) console.error('[prodoctor] falha ao gravar vínculo do paciente')
@@ -81,11 +90,21 @@ export async function findOrCreateProdoctorPatient(
 ): Promise<FindPatientResult> {
   const { data: stored } = await supabase
     .from('prodoctor_patients')
-    .select('paciente_codigo')
+    .select('paciente_codigo, nome_normalizado, data_nascimento')
     .eq('workspace_id', conn.workspaceId)
     .eq('patient_id', input.patientId)
     .maybeSingle()
-  if (stored?.paciente_codigo != null) return { kind: 'found', codigo: stored.paciente_codigo }
+  // MedScale tem um paciente por telefone: se a mãe marcou antes e agora é o
+  // filho, o vínculo aponta para o prontuário da mãe. Só reaproveita quando
+  // nome e nascimento guardados batem com os de agora; senão refaz a busca.
+  if (
+    stored?.paciente_codigo != null &&
+    !!stored.nome_normalizado &&
+    stored.nome_normalizado === normalizeName(input.fullName) &&
+    stored.data_nascimento === input.birthDate
+  ) {
+    return { kind: 'found', codigo: stored.paciente_codigo }
+  }
 
   const cpf = input.cpf?.replace(/\D/g, '') ?? ''
   if (cpf.length === 11) {
@@ -94,7 +113,7 @@ export async function findOrCreateProdoctorPatient(
       .filter(p => (p.cpf ?? '').replace(/\D/g, '') === cpf)
     if (byCpf.length === 1) {
       const codigo = byCpf[0].codigo as number
-      await saveLink(supabase, conn, input.patientId, codigo)
+      await saveLink(supabase, conn, input, codigo)
       return { kind: 'found', codigo }
     }
   }
@@ -109,7 +128,7 @@ export async function findOrCreateProdoctorPatient(
     if (matches.length > 1) return { kind: 'ambiguous' }
     if (matches.length === 1) {
       const codigo = matches[0].codigo as number
-      await saveLink(supabase, conn, input.patientId, codigo)
+      await saveLink(supabase, conn, input, codigo)
       return { kind: 'found', codigo }
     }
   }
@@ -128,6 +147,6 @@ export async function findOrCreateProdoctorPatient(
   )
   const codigo = created?.paciente?.codigo
   if (typeof codigo !== 'number') throw new Error('ProDoctor não devolveu o código do paciente cadastrado')
-  await saveLink(supabase, conn, input.patientId, codigo)
+  await saveLink(supabase, conn, input, codigo)
   return { kind: 'created', codigo }
 }

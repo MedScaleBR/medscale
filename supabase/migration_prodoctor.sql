@@ -57,6 +57,11 @@ create table if not exists public.prodoctor_patients (
   primary key (workspace_id, patient_id)
 );
 
+-- Nome (normalizado) e nascimento de quem gerou o vínculo: um mesmo telefone
+-- pode marcar para mãe e filho, então o vínculo só vale para a mesma pessoa.
+alter table public.prodoctor_patients add column if not exists nome_normalizado text;
+alter table public.prodoctor_patients add column if not exists data_nascimento date;
+
 alter table public.appointments add column if not exists prodoctor_local_codigo int;
 alter table public.appointments add column if not exists prodoctor_usuario_codigo int;
 alter table public.appointments add column if not exists prodoctor_paciente_codigo int;

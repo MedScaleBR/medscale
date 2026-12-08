@@ -35,11 +35,39 @@ afterEach(() => vi.restoreAllMocks())
 
 describe('findOrCreateProdoctorPatient', () => {
   it('usa código já guardado sem chamar a API', async () => {
-    const m = createSupabaseMock({ prodoctor_patients: { select: { data: { paciente_codigo: 55 } } } })
+    const m = createSupabaseMock({ prodoctor_patients: { select: { data: {
+      paciente_codigo: 55, nome_normalizado: 'joao da silva', data_nascimento: '1990-05-20',
+    } } } })
     const spy = api({})
     const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, input)
     expect(r).toEqual({ kind: 'found', codigo: 55 })
     expect(spy).not.toHaveBeenCalled()
+  })
+
+  it('vínculo salvo com outro nome não é reaproveitado', async () => {
+    // Mãe marcou antes pelo mesmo número; agora o plano trouxe o nome do filho.
+    const m = createSupabaseMock({ prodoctor_patients: { select: { data: {
+      paciente_codigo: 55, nome_normalizado: 'maria da silva', data_nascimento: '1965-01-10',
+    } } } })
+    const spy = api({ phone: [paciente(55, 'Maria da Silva', '10/01/1965')], novo: 70 })
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, { ...input, cpf: null })
+    expect(r).toEqual({ kind: 'created', codigo: 70 })
+    expect(pathsOf(spy).some(p => p.endsWith('/Inserir'))).toBe(true)
+    const up = m.callsTo('prodoctor_patients', 'upsert')
+    expect(up).toHaveLength(1)
+    expect(up[0].payload).toMatchObject({
+      workspace_id: 'w1', patient_id: 'p1', paciente_codigo: 70,
+      nome_normalizado: 'joao da silva', data_nascimento: '1990-05-20',
+    })
+  })
+
+  it('vínculo antigo sem nome guardado não é reaproveitado', async () => {
+    const m = createSupabaseMock({ prodoctor_patients: { select: { data: {
+      paciente_codigo: 55, nome_normalizado: null, data_nascimento: null,
+    } } } })
+    api({ phone: [paciente(21, 'Joao da Silva', '20/05/1990')] })
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, { ...input, cpf: null })
+    expect(r).toEqual({ kind: 'found', codigo: 21 })
   })
 
   it('acha por CPF', async () => {

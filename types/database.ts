@@ -1390,6 +1390,8 @@ export interface Database {
           workspace_id: string
           patient_id: string
           paciente_codigo: number
+          nome_normalizado: string | null
+          data_nascimento: string | null
           created_at: string
         }
         Insert: Partial<Database['public']['Tables']['prodoctor_patients']['Row']> & {

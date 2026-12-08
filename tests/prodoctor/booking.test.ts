@@ -20,7 +20,9 @@ const SLOT = { localProDoctor: { codigo: 3 }, usuario: { codigo: 7 }, data: '10/
 const asAdmin = (m: ReturnType<typeof createSupabaseMock>) => m.client as any
 
 /** Paciente já vinculado (código 55): não precisa buscar no ProDoctor. */
-const linked = () => createSupabaseMock({ prodoctor_patients: { select: { data: { paciente_codigo: 55 } } } })
+const linked = () => createSupabaseMock({ prodoctor_patients: { select: { data: {
+  paciente_codigo: 55, nome_normalizado: 'joao da silva', data_nascimento: '1990-05-20',
+} } } })
 
 type Route = { status?: number; body: unknown } | (() => Response)
 const ok = (payload: unknown) => ({ body: { payload } })

@@ -39,6 +39,12 @@ describe('migração do ProDoctor', () => {
     expect((r.rows[0] as { n: number }).n).toBe(3)
   })
 
+  it('prodoctor_patients guarda nome normalizado e nascimento do vínculo', async () => {
+    const r = await db.query(`select column_name from information_schema.columns
+      where table_name = 'prodoctor_patients' and column_name in ('nome_normalizado', 'data_nascimento')`)
+    expect(r.rows).toHaveLength(2)
+  })
+
   it('preenche account_id pelo workspace', async () => {
     await db.exec(`insert into public.prodoctor_connections (workspace_id, account_id, api_key_enc, api_password_enc)
       values ('${ws1}', '00000000-0000-0000-0000-0000000000ff', 'k', 'p')`)
