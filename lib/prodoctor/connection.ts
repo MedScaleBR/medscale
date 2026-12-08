@@ -54,7 +54,8 @@ export async function recordProdoctorResult(
   try {
     const now = new Date().toISOString()
     const patch = err === null
-      ? { last_ok_at: now }
+      // Sucesso limpa o erro anterior: senão o card fica vermelho para sempre.
+      ? { last_ok_at: now, last_error: null, last_error_at: null }
       : { last_error: prodoctorErrorText(err), last_error_at: now }
     await supabase.from('prodoctor_connections').update(patch).eq('workspace_id', workspaceId)
   } catch {

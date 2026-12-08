@@ -66,6 +66,13 @@ describe('recordProdoctorResult', () => {
     expect(call.payload).toHaveProperty('last_ok_at')
   })
 
+  it('sucesso limpa o último erro (card volta ao normal)', async () => {
+    const m = createSupabaseMock({})
+    await recordProdoctorResult(asAdmin(m), 'w1', null)
+    const [call] = m.callsTo('prodoctor_connections', 'update')
+    expect(call.payload).toMatchObject({ last_error: null, last_error_at: null })
+  })
+
   it('grava last_error sem lançar', async () => {
     const m = createSupabaseMock({ prodoctor_connections: { update: { error: { message: 'boom' } } } })
     await expect(recordProdoctorResult(asAdmin(m), 'w1', new ProdoctorAuthError('x', 401))).resolves.toBeUndefined()

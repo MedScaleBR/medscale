@@ -1184,7 +1184,9 @@ async function cancelAppointment(
       pacienteCodigo: apptToCancel.prodoctor_paciente_codigo,
       start: new Date(apptToCancel.scheduled_at),
     })
-    await recordProdoctorResult(supabase, unitId, result.ok ? null : new ProdoctorValidationError(result.detail))
+    // Paciente diferente no horário: as chamadas deram certo, não é falha da conexão.
+    const connectionOk = result.ok || result.mismatch === true
+    await recordProdoctorResult(supabase, unitId, connectionOk ? null : new ProdoctorValidationError(result.detail))
     if (!result.ok) return fail(result.detail)
   }
 

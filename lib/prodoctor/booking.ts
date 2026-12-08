@@ -24,7 +24,8 @@ export type ProdoctorBookResult =
   | { ok: false; reason: 'slot_taken' }
   | { ok: false; reason: 'needs_team'; detail: string } // texto pt-BR para a equipe
 
-export type ProdoctorCancelResult = { ok: true } | { ok: false; detail: string }
+/** mismatch: a API respondeu, mas o horário está com outro paciente (ou vazio) — não é falha da conexão. */
+export type ProdoctorCancelResult = { ok: true } | { ok: false; detail: string; mismatch?: true }
 
 const CANCEL_MISMATCH = 'No ProDoctor, esse horário está com outro paciente (ou vazio).'
 
@@ -191,7 +192,7 @@ export async function cancelOnProdoctor(
   try {
     const id = agendamentoId(appt.localCodigo, appt.usuarioCodigo, appt.start)
     const existente = await detalhar(conn, id)
-    if (pacienteCodigoOf(existente) !== appt.pacienteCodigo) return { ok: false, detail: CANCEL_MISMATCH }
+    if (pacienteCodigoOf(existente) !== appt.pacienteCodigo) return { ok: false, mismatch: true, detail: CANCEL_MISMATCH }
     await prodoctorRequest<unknown>(conn, 'PATCH', '/api/v1/Agenda/Desmarcar', id)
     return { ok: true }
   } catch (err) {

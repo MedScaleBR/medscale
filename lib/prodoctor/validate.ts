@@ -1,6 +1,8 @@
 // Validação dos corpos das rotas de configuração do ProDoctor. Módulo puro.
 
 const MAX_TEXT = 200
+// Chave curta demais: os 4 últimos exibidos no card revelariam boa parte dela.
+const MIN_API_KEY = 12
 const MAX_MAP_ITEMS = 1000
 
 export interface ConnectionBody {
@@ -41,6 +43,7 @@ export function parseConnectionBody(body: unknown): Parsed<ConnectionBody> {
     if (raw.length > MAX_TEXT) return { ok: false, error: `${label} muito longa (máximo ${MAX_TEXT} caracteres).` }
     value[key] = raw.trim()
   }
+  if (value.apiKey && value.apiKey.length < MIN_API_KEY) return { ok: false, error: 'Chave da API inválida.' }
 
   for (const key of ['localCodigo', 'usuarioCodigo', 'particularConvenioCodigo'] as const) {
     const raw = body[key]

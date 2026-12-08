@@ -174,8 +174,32 @@ describe('PUT /connections/[workspaceId]', () => {
   it('corpo inválido recusa', async () => {
     const res = await putConnection(json('/x', 'PUT', { apiKey: 'k'.repeat(201), apiPassword: 'p' }), params())
     expect(res.status).toBe(400)
-    const res2 = await putConnection(json('/x', 'PUT', { apiKey: 'k', apiPassword: 'p', localCodigo: -1 }), params())
+    const res2 = await putConnection(json('/x', 'PUT', { apiKey: 'minha-chave-9876', apiPassword: 'p', localCodigo: -1 }), params())
     expect(res2.status).toBe(400)
+  })
+
+  it('chave curta recusa (os 4 últimos não podem expor a chave)', async () => {
+    const res = await putConnection(json('/x', 'PUT', { apiKey: 'curta-12345', apiPassword: 'p' }), params())
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'Chave da API inválida.' })
+    expect(mock.callsTo('prodoctor_connections', 'insert')).toHaveLength(0)
+  })
+
+  it('nova chave ou senha limpa o último erro', async () => {
+    setup({ conn: savedRow({ last_error: 'Chave recusada', last_error_at: '2026-12-01T00:00:00Z' }) })
+    const res = await putConnection(json('/x', 'PUT', { apiKey: 'nova-chave-0001', apiPassword: '' }), params())
+    expect(res.status).toBe(200)
+    expect(mock.callsTo('prodoctor_connections', 'update')[0].payload).toMatchObject({ last_error: null, last_error_at: null })
+
+    setup({ conn: savedRow({ last_error: 'Chave recusada', last_error_at: '2026-12-01T00:00:00Z' }) })
+    await putConnection(json('/x', 'PUT', { apiKey: '', apiPassword: 'nova-senha' }), params())
+    expect(mock.callsTo('prodoctor_connections', 'update')[0].payload).toMatchObject({ last_error: null, last_error_at: null })
+  })
+
+  it('salvar sem trocar credenciais mantém o último erro', async () => {
+    setup({ conn: savedRow({ last_error: 'Chave recusada' }) })
+    await putConnection(json('/x', 'PUT', { particularConvenioCodigo: 5 }), params())
+    expect(mock.callsTo('prodoctor_connections', 'update')[0].payload).not.toHaveProperty('last_error')
   })
 })
 

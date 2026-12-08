@@ -269,7 +269,7 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
 
   it('cancelamento recusado pelo ProDoctor não marca cancelado', async () => {
     const supabase = setup()
-    pd.cancelOnProdoctor.mockResolvedValue({ ok: false, detail: 'No ProDoctor, esse horário está com outro paciente (ou vazio).' })
+    pd.cancelOnProdoctor.mockResolvedValue({ ok: false, mismatch: true, detail: 'No ProDoctor, esse horário está com outro paciente (ou vazio).' })
     state.claudeResponses = [`Cancelado.\nCANCELAMENTO_CONFIRMADO: ${OLD_APPT}`]
 
     await processIncomingMessage(PARAMS)
@@ -278,8 +278,20 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     expect(pd.escalateProdoctorFailure).toHaveBeenCalledWith(
       expect.objectContaining({ workspaceId: 'w1', detail: 'No ProDoctor, esse horário está com outro paciente (ou vazio).' })
     )
-    expect(pd.recordProdoctorResult).toHaveBeenCalledWith(expect.anything(), 'w1', expect.any(Error))
+    // A API respondeu: paciente diferente no horário não é falha da conexão.
+    expect(pd.recordProdoctorResult).toHaveBeenCalledWith(expect.anything(), 'w1', null)
+    expect(pd.recordProdoctorResult).not.toHaveBeenCalledWith(expect.anything(), 'w1', expect.any(Error))
     expect(lastSentMessage()).not.toBe('Cancelado.')
+  })
+
+  it('cancelamento com ProDoctor fora do ar registra falha da conexão', async () => {
+    setup()
+    pd.cancelOnProdoctor.mockResolvedValue({ ok: false, detail: 'ProDoctor fora do ar ou sem resposta.' })
+    state.claudeResponses = [`Cancelado.\nCANCELAMENTO_CONFIRMADO: ${OLD_APPT}`]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(pd.recordProdoctorResult).toHaveBeenCalledWith(expect.anything(), 'w1', expect.any(Error))
   })
 
   it('cancelamento sem conexão ProDoctor não marca cancelado', async () => {

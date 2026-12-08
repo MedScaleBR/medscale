@@ -241,14 +241,14 @@ describe('cancelOnProdoctor', () => {
   it('Desmarcar recusa paciente diferente', async () => {
     const spy = api({ '/Agenda/Detalhar': ok({ agendamento: { ...SLOT, paciente: { codigo: 999 } } }) })
     const r = await cancelOnProdoctor(conn, appt)
-    expect(r).toEqual({ ok: false, detail: 'No ProDoctor, esse horário está com outro paciente (ou vazio).' })
+    expect(r).toEqual({ ok: false, mismatch: true, detail: 'No ProDoctor, esse horário está com outro paciente (ou vazio).' })
     expect(calls(spy, '/Agenda/Desmarcar')).toHaveLength(0)
   })
 
   it('Desmarcar recusa horário sem agendamento', async () => {
     const spy = api({ '/Agenda/Detalhar': ok({ agendamento: null }) })
     const r = await cancelOnProdoctor(conn, appt)
-    expect(r).toEqual({ ok: false, detail: 'No ProDoctor, esse horário está com outro paciente (ou vazio).' })
+    expect(r).toEqual({ ok: false, mismatch: true, detail: 'No ProDoctor, esse horário está com outro paciente (ou vazio).' })
     expect(calls(spy, '/Agenda/Desmarcar')).toHaveLength(0)
   })
 

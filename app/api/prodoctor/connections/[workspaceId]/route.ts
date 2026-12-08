@@ -42,6 +42,11 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ work
     patch.api_key_last4 = newKey.slice(-4)
   }
   if (newPassword) patch.api_password_enc = encryptToken(newPassword)
+  // Credencial nova: o erro registrado era das antigas.
+  if (newKey || newPassword) {
+    patch.last_error = null
+    patch.last_error_at = null
+  }
 
   if (body.localCodigo !== undefined) {
     patch.local_codigo = body.localCodigo
