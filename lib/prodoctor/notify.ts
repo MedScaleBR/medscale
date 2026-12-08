@@ -9,10 +9,9 @@ export async function escalateProdoctorFailure(input: {
   workspaceId: string
   conversationId: string
   detail: string
-  urgent?: boolean
 }): Promise<void> {
-  const { workspaceId, conversationId, detail, urgent } = input
-  console.warn(`[prodoctor] falha encaminhada à equipe workspace=${workspaceId} conversation=${conversationId} urgent=${urgent === true}`)
+  const { workspaceId, conversationId, detail } = input
+  console.warn(`[prodoctor] falha encaminhada à equipe workspace=${workspaceId} conversation=${conversationId}`)
 
   try {
     const supabase = createAdminClient()
@@ -41,7 +40,7 @@ export async function escalateProdoctorFailure(input: {
     const { sendHandoffPush } = await import('@/lib/push/send')
     await sendHandoffPush(workspaceId, {
       title: '⚠️ ProDoctor',
-      body: `${urgent ? 'URGENTE — ' : ''}ProDoctor: ${detail}`,
+      body: `ProDoctor: ${detail}`,
       url: `/bot?c=${conversationId}`,
     })
   } catch {

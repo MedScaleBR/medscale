@@ -35,12 +35,6 @@ describe('escalateProdoctorFailure', () => {
     expect(sendHandoffPush).toHaveBeenCalledWith('w1', expect.objectContaining({ body: 'ProDoctor: Feriado na data escolhida' }))
   })
 
-  it('urgente leva o prefixo no push', async () => {
-    await escalateProdoctorFailure({ ...INPUT, urgent: true })
-
-    expect(sendHandoffPush).toHaveBeenCalledWith('w1', expect.objectContaining({ body: 'URGENTE — ProDoctor: Feriado na data escolhida' }))
-  })
-
   it('nunca lança, mesmo com banco e push falhando', async () => {
     g.supabase = { client: { from: () => { throw new Error('db down') } } } as unknown as SupabaseMock
     sendHandoffPush.mockRejectedValueOnce(new Error('push down'))

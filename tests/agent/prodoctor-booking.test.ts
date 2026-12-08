@@ -294,21 +294,38 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     expect(pd.escalateProdoctorFailure).toHaveBeenCalledTimes(1)
   })
 
-  it('remarcação com falha na nova avisa a equipe', async () => {
-    setup()
-    pd.bookOnProdoctor.mockResolvedValue({ ok: false, reason: 'slot_taken' })
+  it.each([
+    { name: 'slot_taken', result: { ok: false, reason: 'slot_taken' }, message: BOOKING_FAILED_MESSAGE },
+    { name: 'needs_team', result: { ok: false, reason: 'needs_team', detail: 'Feriado' }, message: PRODOCTOR_FAILED_MESSAGE },
+  ])('remarcação com falha na nova mantém a antiga ($name)', async ({ result, message }) => {
+    const supabase = setup()
+    pd.bookOnProdoctor.mockResolvedValue(result)
     state.claudeResponses = [`${PARTICULAR_OK}\nCANCELAMENTO_CONFIRMADO: ${OLD_APPT}`]
 
     await processIncomingMessage(PARAMS)
 
-    expect(pd.cancelOnProdoctor).toHaveBeenCalledTimes(1)
-    expect(pd.escalateProdoctorFailure).toHaveBeenCalledWith(
-      expect.objectContaining({
-        urgent: true,
-        workspaceId: 'w1',
-        detail: 'Remarcação: a consulta antiga foi desmarcada no ProDoctor e a nova não foi marcada.',
-      })
-    )
+    expect(pd.cancelOnProdoctor).not.toHaveBeenCalled()
+    expect(cancelledUpdates(supabase)).toHaveLength(0)
+    expect(lastSentMessage()).toBe(message)
+  })
+
+  it('remarcação com antiga não desmarcada avisa a equipe', async () => {
+    const supabase = setup()
+    pd.cancelOnProdoctor.mockResolvedValue({ ok: false, detail: 'ProDoctor fora do ar ou sem resposta.' })
+    state.claudeResponses = [`${PARTICULAR_OK}\nCANCELAMENTO_CONFIRMADO: ${OLD_APPT}`]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(supabase.callsTo('appointments', 'insert')).toHaveLength(1)
+    expect(cancelledUpdates(supabase)).toHaveLength(0)
+    expect(pd.escalateProdoctorFailure).toHaveBeenCalledTimes(1)
+    expect(pd.escalateProdoctorFailure).toHaveBeenCalledWith({
+      accountId: PARAMS.accountId,
+      workspaceId: 'w1',
+      conversationId: 'c1',
+      detail: 'Remarcação: a consulta nova foi marcada, mas a antiga não foi desmarcada no ProDoctor.',
+    })
+    expect(lastSentMessage()).toBe('Consulta confirmada!')
   })
 
   it('remarcação bem-sucedida não aciona a equipe', async () => {
