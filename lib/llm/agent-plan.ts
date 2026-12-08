@@ -41,6 +41,9 @@ export const BOOKING_FAILED_MESSAGE =
   'Poxa, esse horário acabou de ficar indisponível. Pode escolher outro horário entre os que te passei, por favor?'
 export const UNIT_REQUIRED_MESSAGE =
   'Só preciso confirmar: em qual unidade você prefere ser atendido?'
+// Unidade ProDoctor: o ProDoctor recusou ou falhou — a Clara não confirma e a equipe assume.
+export const PRODOCTOR_FAILED_MESSAGE =
+  'Não consegui concluir a marcação no sistema da clínica agora. Já avisei a equipe, que vai confirmar com você por aqui.'
 export const CANCELLATION_FAILED_MESSAGE =
   'Não encontrei essa consulta no sistema para cancelar agora. Pode confirmar comigo a data e o horário certos? Se preferir, chamo alguém da equipe para te ajudar.'
 
@@ -155,6 +158,8 @@ export interface MessagePlan {
 /** Resultado do que só a execução sabe (revalidação do horário, pedido à clínica, cancelamento). */
 export interface ApplyOutcome {
   bookingFailed: boolean
+  /** Unidade ProDoctor: a marcação não foi feita e a equipe foi avisada. */
+  prodoctorFailed: boolean
   outsourcedMessage: string | null
   cancellationFailed: boolean
 }
@@ -201,6 +206,7 @@ export function resolveFinalMessage(m: MessagePlan, outcome: ApplyOutcome): stri
   let message: string
   if (m.fixed !== null) message = m.fixed
   else if (outcome.bookingFailed) message = BOOKING_FAILED_MESSAGE
+  else if (outcome.prodoctorFailed) message = PRODOCTOR_FAILED_MESSAGE
   else if (outcome.outsourcedMessage ?? m.outsourcedMissing) message = (outcome.outsourcedMessage ?? m.outsourcedMissing)!
   else if (outcome.cancellationFailed) message = CANCELLATION_FAILED_MESSAGE
   // Vazia de propósito: o paciente recebe só a mensagem genérica de transição
@@ -697,6 +703,7 @@ export async function planEffects(
   // Previsão do que o paciente veria, supondo que os efeitos deem certo.
   const predicted = resolveFinalMessage(message, {
     bookingFailed: false,
+    prodoctorFailed: false,
     outsourcedMessage: outsourcedPlanned ? requestedMessage({ scheduledAt: outsourcedPlanned.start, unitName: outsourcedPlanned.unitName }) : null,
     cancellationFailed: false,
   })

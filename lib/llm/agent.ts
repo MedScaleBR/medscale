@@ -42,6 +42,10 @@ import { recordWhatsappConversation } from '@/lib/costs/record'
 import { alreadyPendingMessage, REQUEST_FAILED_MESSAGE, requestedMessage } from '@/lib/outsourced/messages'
 import { notifyOutsourcedIssue } from '@/lib/outsourced/notify'
 import { requestExternalConfirmation } from '@/lib/outsourced/request'
+import { bookOnProdoctor, cancelOnProdoctor } from '@/lib/prodoctor/booking'
+import { ProdoctorValidationError } from '@/lib/prodoctor/client'
+import { loadProdoctorConnection, loadProdoctorInsurerMap, recordProdoctorResult } from '@/lib/prodoctor/connection'
+import { escalateProdoctorFailure } from '@/lib/prodoctor/notify'
 import { buildAgentContext, loadAccountUnits, loadStoredIntake, type AgentContext, type AgentPatient } from '@/lib/llm/agent-context'
 import { generateReply } from '@/lib/llm/agent-reply'
 import { appointmentDedupKey, externalRequestDedupKey, queueLeadConversion } from '@/lib/meta/conversions'
@@ -600,15 +604,21 @@ interface ApplyIo {
 }
 
 // Etapa 4 (só produção): grava, agenda, cancela, transfere e envia. O horário
-// é revalidado aqui (isSlotAvailable), logo antes de gravar a consulta.
+// é revalidado aqui (isSlotAvailable ou, na unidade ProDoctor, o próprio
+// ProDoctor), logo antes de gravar a consulta. O simulador nunca chega aqui:
+// marcar/desmarcar no ProDoctor só acontece nesta etapa.
 async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
   const { supabase, conversationId } = io
   const { accountId, accountName, botConfig, patientPhone, unitById } = ctx
   const patient = plan.patient
-  const outcome: ApplyOutcome = { bookingFailed: false, outsourcedMessage: null, cancellationFailed: false }
+  const outcome: ApplyOutcome = { bookingFailed: false, prodoctorFailed: false, outsourcedMessage: null, cancellationFailed: false }
   // Pedido à clínica parceira que não saiu (já havia pendente ou falhou) —
   // numa remarcação, aí a consulta antiga fica.
   let outsourcedNotRequested = false
+  // Remarcação: consulta antiga desmarcada no ProDoctor e a nova não marcada
+  // deixa o paciente sem consulta — a equipe é avisada com urgência.
+  let prodoctorCancelledUnitId: string | null = null
+  let newBookingFailed = false
 
   // Dados do paciente: nome, nascimento e, juntos, os da coleta por unidade.
   const saves = plan.effects.filter((e): e is Extract<AgentEffect, { kind: 'save_patient_field' }> => e.kind === 'save_patient_field')
@@ -678,14 +688,21 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
         break
       }
 
-      case 'book':
-        if (!(await bookAppointment(ctx, plan, io, effect))) outcome.bookingFailed = true
+      case 'book': {
+        const booked = await bookAppointment(ctx, plan, io, effect)
+        if (booked === 'slot_taken') outcome.bookingFailed = true
+        if (booked === 'prodoctor_failed') outcome.prodoctorFailed = true
+        if (booked !== 'ok') newBookingFailed = true
         break
+      }
 
-      case 'cancel':
+      case 'cancel': {
         if (effect.after_outsourced_request && outsourcedNotRequested) break
-        if (!(await cancelAppointment(ctx, io, effect.appointment_id))) outcome.cancellationFailed = true
+        const cancelled = await cancelAppointment(ctx, io, effect.appointment_id)
+        if (!cancelled.ok) outcome.cancellationFailed = true
+        else if (cancelled.prodoctorUnitId) prodoctorCancelledUnitId = cancelled.prodoctorUnitId
         break
+      }
 
       case 'waitlist':
         await addToWaitlist(ctx, plan, io, effect)
@@ -694,6 +711,16 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
       default:
         break
     }
+  }
+
+  if (prodoctorCancelledUnitId && newBookingFailed) {
+    await escalateProdoctorFailure({
+      accountId,
+      workspaceId: prodoctorCancelledUnitId,
+      conversationId,
+      detail: 'Remarcação: a consulta antiga foi desmarcada no ProDoctor e a nova não foi marcada.',
+      urgent: true,
+    })
   }
 
   const phoneNumberId = botConfig.phoneNumberId
@@ -866,14 +893,23 @@ async function emailExternalRequest(
   }).catch(() => console.error(`[email] email_failed conversation=${conversationId}`))
 }
 
+type BookEffect = Extract<AgentEffect, { kind: 'book' }>
+type ProdoctorCodes = {
+  prodoctor_local_codigo: number
+  prodoctor_usuario_codigo: number
+  prodoctor_paciente_codigo: number
+}
+
 // Agendamento confirmado numa unidade da MedScale. Revalida o horário antes de
-// gravar; devolve false quando não agendou.
+// gravar. 'slot_taken': o horário acabou de ser ocupado; 'prodoctor_failed': o
+// ProDoctor recusou ou falhou e a equipe já foi avisada. Na unidade ProDoctor,
+// a linha em appointments (espelho) só é gravada depois de o ProDoctor marcar.
 async function bookAppointment(
   ctx: AgentContext,
   plan: AgentPlan,
   io: ApplyIo,
-  effect: Extract<AgentEffect, { kind: 'book' }>
-): Promise<boolean> {
+  effect: BookEffect
+): Promise<'ok' | 'slot_taken' | 'prodoctor_failed'> {
   const { supabase, conversationId } = io
   const { accountId, accountName, patientPhone, unitById } = ctx
   const patient = plan.patient
@@ -884,10 +920,14 @@ async function bookAppointment(
   const selectedInsurer = effect.insurer
   const snapshotPrice = resolvedProcedure?.price ?? null
 
-  const stillAvailable = await isSlotAvailable(bookingUnitId, scheduledAt, durationMin).catch(() => true)
-  if (!stillAvailable) {
-    console.warn(`Slot ${plan.markers.confirmedSlot} não está mais disponível (unidade ${bookingUnitId}) — agendamento não criado.`)
-    return false
+  const prodoctorUnit = unitById.get(bookingUnitId)?.prodoctorEnabled === true
+
+  if (!prodoctorUnit) {
+    const stillAvailable = await isSlotAvailable(bookingUnitId, scheduledAt, durationMin).catch(() => true)
+    if (!stillAvailable) {
+      console.warn(`Slot ${plan.markers.confirmedSlot} não está mais disponível (unidade ${bookingUnitId}) — agendamento não criado.`)
+      return 'slot_taken'
+    }
   }
 
   // Primeira consulta ou retorno pelo histórico; sem certeza, fica vazio.
@@ -897,6 +937,19 @@ async function bookAppointment(
     scheduledAt,
     now: ctx.now,
   })
+
+  // Unidade ProDoctor: marca lá primeiro (o ProDoctor revalida o horário).
+  let prodoctorCodes: ProdoctorCodes | null = null
+  if (prodoctorUnit) {
+    const booked = await bookOnProdoctorUnit(ctx, plan, io, effect, appointmentType)
+    if (booked.kind !== 'ok') {
+      if (booked.kind === 'slot_taken') {
+        console.warn(`Slot ${plan.markers.confirmedSlot} ocupado no ProDoctor (unidade ${bookingUnitId}) — agendamento não criado.`)
+      }
+      return booked.kind
+    }
+    prodoctorCodes = booked.codes
+  }
 
   const { data: appt } = await supabase
     .from('appointments')
@@ -920,11 +973,24 @@ async function bookAppointment(
         health_plan: selectedInsurer.name,
       } : {}),
       ...(effect.reason ? { reason: effect.reason } : {}),
+      ...(prodoctorCodes ?? {}),
     })
     .select()
     .single()
 
-  if (!appt) return false
+  if (!appt) {
+    if (!prodoctorCodes) return 'slot_taken'
+    // A consulta existe no ProDoctor (agenda oficial): a confirmação ao paciente
+    // é verdadeira, mas a equipe precisa saber que o espelho não foi gravado.
+    console.error(`[prodoctor] espelho não gravado depois de marcar workspace=${bookingUnitId} conversation=${conversationId}`)
+    await escalateProdoctorFailure({
+      accountId,
+      workspaceId: bookingUnitId,
+      conversationId,
+      detail: 'A consulta foi marcada no ProDoctor, mas não foi gravada na agenda do MedScale.',
+    })
+    return 'ok'
+  }
 
   await queueLeadConversion({
     accountId,
@@ -968,6 +1034,9 @@ async function bookAppointment(
     slot_datetime: scheduledAt.toISOString(),
   })
 
+  // Unidade ProDoctor: a agenda oficial é o ProDoctor — nada vai para o Google.
+  if (prodoctorCodes) return 'ok'
+
   const { connected, email } = await isGoogleConnected(accountId)
   if (connected && email) {
     try {
@@ -988,20 +1057,94 @@ async function bookAppointment(
       console.error('Google Calendar sync failed (bot booking):', gcalErr)
     }
   }
-  return true
+  return 'ok'
+}
+
+// Marca no ProDoctor. Só { kind: 'ok' } autoriza gravar o espelho e confirmar;
+// qualquer recusa ou falha (fora horário ocupado) vai para a equipe.
+async function bookOnProdoctorUnit(
+  ctx: AgentContext,
+  plan: AgentPlan,
+  io: ApplyIo,
+  effect: BookEffect,
+  appointmentType: 'consulta' | 'retorno' | null
+): Promise<{ kind: 'ok'; codes: ProdoctorCodes } | { kind: 'slot_taken' } | { kind: 'prodoctor_failed' }> {
+  const { supabase, conversationId } = io
+  const unitId = effect.workspace_id
+  const fail = async (detail: string) => {
+    await escalateProdoctorFailure({ accountId: ctx.accountId, workspaceId: unitId, conversationId, detail })
+    return { kind: 'prodoctor_failed' as const }
+  }
+
+  const patient = plan.patient
+  if (!patient?.persisted || !patient.full_name || !patient.birth_date) {
+    return fail('Faltam o nome completo ou a data de nascimento do paciente para marcar no ProDoctor.')
+  }
+
+  const conn = await loadProdoctorConnection(supabase, unitId).catch(() => null)
+  if (!conn) return fail('Conexão com o ProDoctor indisponível (desligada, incompleta ou ilegível).')
+
+  // Convênio do ProDoctor: o mapeado para o convênio escolhido; particular usa o
+  // convênio "particular" da conexão. Sem correspondência não marca (nunca chuta).
+  let convenioCodigo: number | null
+  if (effect.insurer) {
+    const insurerMap = await loadProdoctorInsurerMap(supabase, unitId).catch(() => new Map<string, number>())
+    convenioCodigo = insurerMap.get(effect.insurer.id) ?? null
+    if (convenioCodigo === null) return fail(`Convênio ${effect.insurer.name} sem correspondente no ProDoctor`)
+  } else {
+    convenioCodigo = conn.particularConvenioCodigo
+    if (convenioCodigo === null) return fail('Particular sem convênio correspondente no ProDoctor')
+  }
+
+  // CPF e e-mail: os desta resposta valem sobre os já guardados no paciente.
+  const savedNow = (field: 'cpf' | 'email') =>
+    plan.effects.find((e): e is Extract<AgentEffect, { kind: 'save_patient_field' }> => e.kind === 'save_patient_field' && e.field === field)?.value
+  const result = await bookOnProdoctor(supabase, conn, {
+    start: new Date(effect.start),
+    patient: {
+      patientId: patient.id,
+      fullName: patient.full_name,
+      birthDate: patient.birth_date,
+      phone: ctx.patientPhone,
+      cpf: savedNow('cpf') ?? ctx.storedIntake?.cpf ?? null,
+      email: savedNow('email') ?? ctx.storedIntake?.email ?? null,
+    },
+    convenioCodigo,
+    tipo: appointmentType === 'retorno' ? 'retorno' : 'consulta',
+    reason: effect.reason,
+  })
+
+  if (result.ok) {
+    return {
+      kind: 'ok',
+      codes: {
+        prodoctor_local_codigo: conn.localCodigo,
+        prodoctor_usuario_codigo: conn.usuarioCodigo,
+        prodoctor_paciente_codigo: result.pacienteCodigo,
+      },
+    }
+  }
+  if (result.reason === 'slot_taken') return { kind: 'slot_taken' }
+  return fail(result.detail)
 }
 
 // Cancelamento confirmado — casa por id (copiado do system prompt) + paciente.
-// Devolve false quando não encontrou a consulta.
-async function cancelAppointment(ctx: AgentContext, io: ApplyIo, apptId: string): Promise<boolean> {
-  const { supabase } = io
+// ok:false quando não encontrou a consulta ou o ProDoctor não desmarcou.
+// Consulta espelho do ProDoctor: desmarca lá ANTES de marcar cancelado aqui;
+// prodoctorUnitId diz que houve desmarcação no ProDoctor (para a remarcação).
+async function cancelAppointment(
+  ctx: AgentContext,
+  io: ApplyIo,
+  apptId: string
+): Promise<{ ok: boolean; prodoctorUnitId: string | null }> {
+  const { supabase, conversationId } = io
   const { accountId, unitById } = ctx
   const patient = ctx.patient
-  if (!patient) return true
+  if (!patient) return { ok: true, prodoctorUnitId: null }
 
   const { data: apptToCancel } = await supabase
     .from('appointments')
-    .select('id, gcal_event_id, workspace_id')
+    .select('id, gcal_event_id, workspace_id, scheduled_at, prodoctor_local_codigo, prodoctor_usuario_codigo, prodoctor_paciente_codigo')
     .eq('id', apptId)
     .eq('account_id', accountId)
     .eq('patient_id', patient.id)
@@ -1010,7 +1153,34 @@ async function cancelAppointment(ctx: AgentContext, io: ApplyIo, apptId: string)
 
   if (!apptToCancel) {
     console.warn(`Cancelamento (id ${apptId}) não encontrou consulta para paciente ${patient.id} na account ${accountId}.`)
-    return false
+    return { ok: false, prodoctorUnitId: null }
+  }
+
+  let prodoctorUnitId: string | null = null
+  if (apptToCancel.prodoctor_paciente_codigo != null) {
+    const unitId = apptToCancel.workspace_id
+    if (!unitId) {
+      console.error(`[prodoctor] consulta espelho sem unidade — não desmarcada appointment=${apptToCancel.id}`)
+      return { ok: false, prodoctorUnitId: null }
+    }
+    const fail = async (detail: string) => {
+      await escalateProdoctorFailure({ accountId, workspaceId: unitId, conversationId, detail })
+      return { ok: false, prodoctorUnitId: null }
+    }
+    const conn = await loadProdoctorConnection(supabase, unitId).catch(() => null)
+    if (!conn) return fail('Conexão com o ProDoctor indisponível; a consulta não foi desmarcada.')
+    if (apptToCancel.prodoctor_local_codigo == null || apptToCancel.prodoctor_usuario_codigo == null) {
+      return fail('Consulta sem local ou médico do ProDoctor; não foi desmarcada.')
+    }
+    const result = await cancelOnProdoctor(conn, {
+      localCodigo: apptToCancel.prodoctor_local_codigo,
+      usuarioCodigo: apptToCancel.prodoctor_usuario_codigo,
+      pacienteCodigo: apptToCancel.prodoctor_paciente_codigo,
+      start: new Date(apptToCancel.scheduled_at),
+    })
+    await recordProdoctorResult(supabase, unitId, result.ok ? null : new ProdoctorValidationError(result.detail))
+    if (!result.ok) return fail(result.detail)
+    prodoctorUnitId = unitId
   }
 
   const outsourced = unitById.get(apptToCancel.workspace_id ?? '')?.isOutsourced === true
@@ -1033,7 +1203,7 @@ async function cancelAppointment(ctx: AgentContext, io: ApplyIo, apptId: string)
       reason: 'cancelamento_terceirizado',
     })
   }
-  return true
+  return { ok: true, prodoctorUnitId }
 }
 
 // Lista de espera — a Clara emite LISTA_ESPERA quando o paciente, sem vaga no
