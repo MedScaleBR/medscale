@@ -51,6 +51,11 @@ describe('loadProdoctorConnection', () => {
     const m = createSupabaseMock({ prodoctor_connections: { select: { data: null, error: { message: 'relation does not exist' } } } })
     expect(await loadProdoctorConnection(asAdmin(m), 'w1')).toBeNull()
   })
+
+  it('devolve null quando a decriptação falha', async () => {
+    const m = createSupabaseMock({ prodoctor_connections: { select: { data: linha({ api_key_enc: 'lixo-ilegivel' }) } } })
+    await expect(loadProdoctorConnection(asAdmin(m), 'w1')).resolves.toBeNull()
+  })
 })
 
 describe('recordProdoctorResult', () => {

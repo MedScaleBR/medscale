@@ -13,7 +13,7 @@ export interface ProdoctorConnection extends ProdoctorCredentials {
   particularConvenioCodigo: number | null
 }
 
-/** Conexão ligada e completa, decriptada; null se não existe, desligada, incompleta ou tabela ausente. */
+/** Conexão ligada e completa, decriptada; null se não existe, desligada, incompleta, tabela ausente ou segredo ilegível. */
 export async function loadProdoctorConnection(
   supabase: SupabaseAdmin,
   workspaceId: string,
@@ -25,11 +25,20 @@ export async function loadProdoctorConnection(
     .maybeSingle()
   if (error || !data) return null
   if (!data.enabled || data.local_codigo == null || data.usuario_codigo == null) return null
+  let apiKey: string
+  let apiPassword: string
+  try {
+    apiKey = decryptToken(data.api_key_enc)
+    apiPassword = decryptToken(data.api_password_enc)
+  } catch {
+    // chave de criptografia rotacionada ou valor corrompido: trata como sem conexão
+    return null
+  }
   return {
     workspaceId,
     enabled: true,
-    apiKey: decryptToken(data.api_key_enc),
-    apiPassword: decryptToken(data.api_password_enc),
+    apiKey,
+    apiPassword,
     localCodigo: data.local_codigo,
     usuarioCodigo: data.usuario_codigo,
     particularConvenioCodigo: data.particular_convenio_codigo,
