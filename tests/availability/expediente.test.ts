@@ -78,6 +78,17 @@ describe('expediente por local', () => {
     expect(html).toContain('Bloquear dia')
   })
 
+  it('unidade com ProDoctor ligado avisa que o expediente não é usado', async () => {
+    g.admin = createSupabaseMock({
+      prodoctor_connections: { select: { data: { enabled: true, usuario_nome: 'Dra. Ana' }, error: null } },
+    })
+    const page = await UnitPage({ params: Promise.resolve({ id: 'w2' }) })
+    const html = renderToStaticMarkup(page)
+    expect(html).toContain(
+      'Os horários e os dias que a Clara oferece nesta unidade vêm do ProDoctor. O expediente abaixo não é usado enquanto o ProDoctor estiver ligado.'
+    )
+  })
+
   it('não consulta horários quando a unidade não pertence à conta', async () => {
     g.supabase = createSupabaseMock({ workspaces: { select: { data: null } } })
     await expect(UnitPage({ params: Promise.resolve({ id: 'other-unit' }) })).rejects.toThrow('Not found')

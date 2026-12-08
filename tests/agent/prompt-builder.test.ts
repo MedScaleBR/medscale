@@ -437,3 +437,36 @@ describe('buildDynamicSystemPrompt — unidade ProDoctor', () => {
     }
   })
 })
+
+describe('buildDynamicSystemPrompt — dias de atendimento em unidade ProDoctor', () => {
+  // Segundas e quartas no expediente da MedScale; o ProDoctor é a agenda oficial.
+  const COM_DIAS: Unit = {
+    ...UNIT,
+    workingDays: [1, 3],
+    scheduleRules: [
+      { day_of_week: 1, start_time: '08:00', end_time: '12:00', interval_weeks: 2, anchor_date: '2026-12-07' },
+    ] as Unit['scheduleRules'],
+    blockedDates: ['2099-01-05'],
+  }
+
+  it('unidade ProDoctor não recebe "Dias de atendimento" nem as regras dos dias', () => {
+    const prompt = build({}, { units: [{ ...COM_DIAS, prodoctorEnabled: true }] })
+    expect(prompt).not.toContain('Dias de atendimento')
+    expect(prompt).not.toContain('Atendimento nesta unidade:')
+    expect(prompt).not.toContain('dia bloqueado')
+  })
+
+  it('unidade comum com expediente continua com "Dias de atendimento"', () => {
+    const prompt = build({}, { units: [COM_DIAS] })
+    expect(prompt).toContain('Dias de atendimento')
+  })
+
+  it('com outra unidade comum, as regras só citam a comum', () => {
+    const prompt = build({}, {
+      units: [{ ...COM_DIAS, prodoctorEnabled: true }, { ...COM_DIAS, id: 'w2', name: 'Sul' }],
+    })
+    const linhaPd = prompt.slice(prompt.indexOf('• Clínica Teste (id: w1)'), prompt.indexOf('• Sul (id: w2)'))
+    expect(linhaPd).not.toContain('Dias de atendimento')
+    expect(prompt).toContain('## Dias de atendimento — IMPORTANTE')
+  })
+})

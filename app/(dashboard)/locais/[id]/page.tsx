@@ -72,7 +72,7 @@ export default async function UnitPage({ params }: { params: Promise<{ id: strin
         <h2 className="mb-4 text-xs font-medium uppercase tracking-wide text-gray-500">Expediente presencial</h2>
         {prodoctor && (
           <p className="mb-4 rounded-lg bg-[var(--navy-06)] px-3 py-2 text-xs text-gray-600">
-            Os horários que a Clara oferece nesta unidade vêm do ProDoctor. O expediente abaixo só serve para informar os dias de atendimento.
+            Os horários e os dias que a Clara oferece nesta unidade vêm do ProDoctor. O expediente abaixo não é usado enquanto o ProDoctor estiver ligado.
           </p>
         )}
         {bookingWindowReady && (

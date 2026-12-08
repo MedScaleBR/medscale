@@ -158,6 +158,31 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     expect(lastSentMessage()).toBe('Consulta confirmada!')
   })
 
+  it('horário do ProDoctor num dia fora do expediente da MedScale é marcado', async () => {
+    // Expediente na MedScale só às segundas, com a data do SLOT (quarta) bloqueada:
+    // o ProDoctor é a agenda oficial e o Livres dele já reflete isso.
+    state.units = [{ ...state.units[0], workingDays: [1], blockedDates: ['2026-12-16'] }]
+    const supabase = setup()
+    state.claudeResponses = [PARTICULAR_OK]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(pd.bookOnProdoctor).toHaveBeenCalledTimes(1)
+    expect(supabase.callsTo('appointments', 'insert')).toHaveLength(1)
+    expect(lastSentMessage()).toBe('Consulta confirmada!')
+  })
+
+  it('agenda aberta até continua valendo na unidade ProDoctor', async () => {
+    state.units = [{ ...state.units[0], bookingOpenUntil: '2026-12-15' }]
+    const supabase = setup()
+    state.claudeResponses = [PARTICULAR_OK]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
+    expect(supabase.callsTo('appointments', 'insert')).toHaveLength(0)
+  })
+
   it('horário sumiu na revalidação', async () => {
     const supabase = setup()
     pd.bookOnProdoctor.mockResolvedValue({ ok: false, reason: 'slot_taken' })
