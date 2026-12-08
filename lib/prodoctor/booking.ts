@@ -47,7 +47,7 @@ interface AgendamentoResp {
   paciente?: { codigo?: number | null } | null
 }
 
-function agendamentoId(localCodigo: number, usuarioCodigo: number, start: Date): AgendamentoId {
+export function agendamentoId(localCodigo: number, usuarioCodigo: number, start: Date): AgendamentoId {
   const { day, hm } = saoPauloDayAndTime(start)
   return {
     localProDoctor: { codigo: localCodigo },
@@ -55,6 +55,33 @@ function agendamentoId(localCodigo: number, usuarioCodigo: number, start: Date):
     data: toProdoctorDate(day),
     hora: hm,
   }
+}
+
+/** Corpo de Agenda/Inserir (e base do Alterar). Exportado para o smoke test usar o mesmo formato. */
+export function buildAgendamentoBody(
+  conn: Pick<ProdoctorConnection, 'localCodigo' | 'usuarioCodigo'>,
+  input: {
+    start: Date
+    patient: Pick<ProdoctorPatientInput, 'phone' | 'email'>
+    convenioCodigo: number
+    tipo: 'consulta' | 'retorno'
+    reason: string | null
+  },
+  pacienteCodigo: number,
+) {
+  const id = agendamentoId(conn.localCodigo, conn.usuarioCodigo, input.start)
+  const telefone = prodoctorPhoneNumber(input.patient.phone)
+  const agendamento = {
+    ...id,
+    paciente: { codigo: pacienteCodigo },
+    convenio: { codigo: input.convenioCodigo },
+    tipoAgendamento: input.tipo === 'retorno' ? { retorno: true } : { consulta: true },
+    telefone: telefone ? { numero: telefone } : undefined,
+    email: input.patient.email || undefined,
+    naoEnviarMsgConfirmacao: true,
+    complemento: 'Agendado pela Clara (MedScale)' + (input.reason ? ' — ' + input.reason : ''),
+  }
+  return { agendamento, agendamentoAlertas: ALERTAS_SUPRIMIDOS }
 }
 
 /** Swagger: resposta de Agenda/Detalhar traz payload.agendamento (nulo quando não há agendamento). */
@@ -117,27 +144,17 @@ export async function bookOnProdoctor(
     // Já tem paciente no horário: nunca sobrescreve.
     if (existente && pacienteCodigoOf(existente) !== null) return { ok: false, reason: 'slot_taken' }
 
-    const telefone = prodoctorPhoneNumber(input.patient.phone)
-    const agendamento = {
-      ...id,
-      paciente: { codigo: pacienteCodigo },
-      convenio: { codigo: input.convenioCodigo },
-      tipoAgendamento: input.tipo === 'retorno' ? { retorno: true } : { consulta: true },
-      telefone: telefone ? { numero: telefone } : undefined,
-      email: input.patient.email || undefined,
-      naoEnviarMsgConfirmacao: true,
-      complemento: 'Agendado pela Clara (MedScale)' + (input.reason ? ' — ' + input.reason : ''),
-    }
+    const body = buildAgendamentoBody(conn, input, pacienteCodigo)
 
     // Swagger: Inserir e Alterar respondem PDResponseAgendamentoAgendaInsertViewModel (payload.agendamento).
     const payload = existente
       ? await prodoctorRequest<{ agendamento?: AgendamentoResp | null } | null>(
           conn, 'PUT', '/api/v1/Agenda/Alterar',
-          { agendamento, agendamentoAlertas: ALERTAS_SUPRIMIDOS, agendamentoOrigem: id },
+          { ...body, agendamentoOrigem: id },
         )
       : await prodoctorRequest<{ agendamento?: AgendamentoResp | null } | null>(
           conn, 'POST', '/api/v1/Agenda/Inserir',
-          { agendamento, agendamentoAlertas: ALERTAS_SUPRIMIDOS },
+          body,
         )
 
     const criado = payload?.agendamento

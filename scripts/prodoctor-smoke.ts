@@ -5,15 +5,15 @@
  *
  * Variáveis: PRODOCTOR_API_KEY, PRODOCTOR_API_PASSWORD, PRODOCTOR_LOCAL,
  * PRODOCTOR_USUARIO, PRODOCTOR_CONVENIO (códigos numéricos) e, para escrever,
- * PRODOCTOR_CONFIRM=sim. Sem a confirmação só lê. O banco do MedScale nunca é
+ * PRODOCTOR_CONFIRM=sim. Opcional: PRODOCTOR_SLOT="AAAA-MM-DD HH:mm" (precisa estar livre). Sem a confirmação só lê. O banco do MedScale nunca é
  * tocado: o `supabase` é um stub em memória. A senha nunca é impressa.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../types/database'
-import { prodoctorErrorText } from '../lib/prodoctor/client'
+import { ProdoctorError, ProdoctorValidationError, prodoctorErrorText, prodoctorRequest } from '../lib/prodoctor/client'
 import { listConvenios, listLocais, listUsuarios } from '../lib/prodoctor/catalog'
 import { getProdoctorFreeSlotsByDay } from '../lib/prodoctor/slots'
-import { bookOnProdoctor, cancelOnProdoctor } from '../lib/prodoctor/booking'
+import { agendamentoId, bookOnProdoctor, buildAgendamentoBody, cancelOnProdoctor } from '../lib/prodoctor/booking'
 import type { ProdoctorConnection } from '../lib/prodoctor/connection'
 
 const REQUIRED = [
@@ -107,10 +107,20 @@ async function main() {
     process.exit(1)
   }
 
-  const day = days[0]
-  const hm = byDay[day][0]
+  let day = days[0]
+  let hm = byDay[day][0]
+  const wanted = process.env.PRODOCTOR_SLOT?.trim()
+  if (wanted) {
+    const [wDay, wHm] = wanted.split(/s+/)
+    if (!wDay || !wHm || !(byDay[wDay] ?? []).includes(wHm)) {
+      console.error('PRODOCTOR_SLOT "' + wanted + '" não está na lista de horários livres acima.')
+      process.exit(1)
+    }
+    day = wDay
+    hm = wHm
+  }
   const start = new Date(day + 'T' + hm + ':00-03:00')
-  const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
+  const stamp = new Date().toISOString().replace(/D/g, '').slice(0, 14)
   const patient = {
     patientId: 'smoke-' + stamp,
     fullName: 'TESTE MEDSCALE ' + stamp,
@@ -120,24 +130,67 @@ async function main() {
     email: null,
   }
   const input = { start, patient, convenioCodigo, tipo: 'consulta' as const, reason: 'smoke test' }
+  const id = agendamentoId(conn.localCodigo, conn.usuarioCodigo, start)
+  let pacienteCodigo: number | null = null
+  let created = false
 
-  title('Marcar em ' + day + ' ' + hm + ' (paciente ' + patient.fullName + ')')
-  const first = await bookOnProdoctor(supabase, conn, input)
-  show('Resultado', first)
+  try {
+    title('1. Marcar em ' + day + ' ' + hm + ' (paciente ' + patient.fullName + ')')
+    created = true
+    const first = await bookOnProdoctor(supabase, conn, input)
+    show('Resultado', first)
+    if (!first.ok) {
+      console.log('\nNão marcou; pulando as sondas. Veja o motivo acima (carteirinha/tipoTelefone podem aparecer aqui).')
+      return
+    }
+    pacienteCodigo = first.pacienteCodigo
+    const appt = { localCodigo: conn.localCodigo, usuarioCodigo: conn.usuarioCodigo, pacienteCodigo, start }
 
-  title('Marcar o mesmo horário de novo (esperado: slot_taken ou erro)')
-  show('Resultado', await bookOnProdoctor(supabase, conn, input))
+    title('2. Detalhar no horário ocupado (como fica um horário preenchido)')
+    await probe('POST', '/api/v1/Agenda/Detalhar', id)
 
-  if (first.ok) {
-    const appt = { localCodigo: conn.localCodigo, usuarioCodigo: conn.usuarioCodigo, pacienteCodigo: first.pacienteCodigo, start }
-    title('Desmarcar')
+    title('3. Inserir direto no mesmo horário já ocupado (resposta crua, sem pré-checagem)')
+    const dup = await probe('POST', '/api/v1/Agenda/Inserir', buildAgendamentoBody(conn, input, pacienteCodigo))
+    if (dup.ok) {
+      console.log('!!! ATENÇÃO: o ProDoctor ACEITOU um segundo agendamento no horário ocupado. Desmarcando o duplicado agora.')
+      await probe('PATCH', '/api/v1/Agenda/Desmarcar', id)
+    }
+
+    title('4. Desmarcar (caminho normal: cancelOnProdoctor)')
     show('Resultado', await cancelOnProdoctor(conn, appt))
-    title('Desmarcar de novo (registrar o que o ProDoctor responde)')
-    show('Resultado', await cancelOnProdoctor(conn, appt))
-  } else {
-    console.log('\nNada foi marcado; pulando os passos de desmarcar.')
+
+    title('5. Detalhar no horário já liberado (como fica um horário livre)')
+    await probe('POST', '/api/v1/Agenda/Detalhar', id)
+
+    title('6. Desmarcar de novo direto (resposta crua)')
+    await probe('PATCH', '/api/v1/Agenda/Desmarcar', id)
+  } finally {
+    if (created) {
+      console.log(
+        '\nLEMBRETE: apague o paciente de teste "' + patient.fullName + '"' +
+        (pacienteCodigo ? ' (código ' + pacienteCodigo + ')' : ' (código desconhecido: procure pelo nome)') +
+        ' na tela do ProDoctor.',
+      )
+    }
   }
-  console.log('\nLembrete: apague o paciente "' + patient.fullName + '" na tela do ProDoctor.')
+}
+
+/** Chamada crua: imprime o payload ou o erro (classe, status, mensagem, alertas). */
+async function probe(method: 'POST' | 'PUT' | 'PATCH', path: string, body: unknown): Promise<{ ok: boolean }> {
+  try {
+    const payload = await prodoctorRequest<unknown>(conn, method, path, body)
+    console.log(method + ' ' + path + ' -> OK payload: ' + JSON.stringify(payload))
+    return { ok: true }
+  } catch (err) {
+    const cls = err instanceof Error ? err.constructor.name : typeof err
+    const status = err instanceof ProdoctorError ? err.status : null
+    const alerts = err instanceof ProdoctorValidationError ? err.alerts : []
+    console.log(
+      method + ' ' + path + ' -> ERRO classe=' + cls + ' status=' + status +
+      ' mensagem=' + JSON.stringify(prodoctorErrorText(err)) + ' alertas=' + JSON.stringify(alerts),
+    )
+    return { ok: false }
+  }
 }
 
 main().catch(err => {
