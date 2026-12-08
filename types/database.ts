@@ -69,6 +69,8 @@ export type HandoffTriggerReason =
   | 'clinica_externa_config'
   // Unidade com agenda externa: a Clara coletou os dados e a equipe confirma.
   | 'external_scheduling'
+  // ProDoctor: falha ao ler ou gravar na agenda oficial; a equipe assume.
+  | 'prodoctor_falha'
 export type SchedulingMode = 'internal' | 'external'
 export type IntakeField =
   | 'full_name'
@@ -835,6 +837,9 @@ export interface Database {
           reminder_sent: boolean
           external_requested_at: string | null
           external_escalated_at: string | null
+          prodoctor_local_codigo: number | null
+          prodoctor_usuario_codigo: number | null
+          prodoctor_paciente_codigo: number | null
           reason: string | null
           created_at: string
           updated_at: string
@@ -1310,6 +1315,100 @@ export interface Database {
             foreignKeyName: 'meta_ads_connections_account_id_fkey'
             columns: ['account_id']
             referencedRelation: 'accounts'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      prodoctor_connections: {
+        Row: {
+          workspace_id: string
+          account_id: string
+          enabled: boolean
+          api_key_enc: string
+          api_password_enc: string
+          api_key_last4: string | null
+          local_codigo: number | null
+          local_nome: string | null
+          usuario_codigo: number | null
+          usuario_nome: string | null
+          particular_convenio_codigo: number | null
+          particular_convenio_nome: string | null
+          slots_cache: unknown | null
+          slots_cached_at: string | null
+          last_error: string | null
+          last_error_at: string | null
+          last_ok_at: string | null
+          created_at: string
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: Partial<Database['public']['Tables']['prodoctor_connections']['Row']> & {
+          workspace_id: string
+          api_key_enc: string
+          api_password_enc: string
+        }
+        Update: Partial<Database['public']['Tables']['prodoctor_connections']['Row']>
+        Relationships: [
+          {
+            foreignKeyName: 'prodoctor_connections_workspace_id_fkey'
+            columns: ['workspace_id']
+            referencedRelation: 'workspaces'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      prodoctor_insurer_map: {
+        Row: {
+          workspace_id: string
+          insurer_id: string
+          convenio_codigo: number
+          convenio_nome: string | null
+        }
+        Insert: Partial<Database['public']['Tables']['prodoctor_insurer_map']['Row']> & {
+          workspace_id: string
+          insurer_id: string
+          convenio_codigo: number
+        }
+        Update: Partial<Database['public']['Tables']['prodoctor_insurer_map']['Row']>
+        Relationships: [
+          {
+            foreignKeyName: 'prodoctor_insurer_map_workspace_id_fkey'
+            columns: ['workspace_id']
+            referencedRelation: 'workspaces'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'prodoctor_insurer_map_insurer_id_fkey'
+            columns: ['insurer_id']
+            referencedRelation: 'health_insurers'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      prodoctor_patients: {
+        Row: {
+          workspace_id: string
+          patient_id: string
+          paciente_codigo: number
+          created_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['prodoctor_patients']['Row']> & {
+          workspace_id: string
+          patient_id: string
+          paciente_codigo: number
+        }
+        Update: Partial<Database['public']['Tables']['prodoctor_patients']['Row']>
+        Relationships: [
+          {
+            foreignKeyName: 'prodoctor_patients_workspace_id_fkey'
+            columns: ['workspace_id']
+            referencedRelation: 'workspaces'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'prodoctor_patients_patient_id_fkey'
+            columns: ['patient_id']
+            referencedRelation: 'patients'
             referencedColumns: ['id']
           },
         ]
