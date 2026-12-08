@@ -32,6 +32,12 @@ interface PacienteItem {
   dataNascimento?: string | null
 }
 
+/** Telefone no formato do ProDoctor: DDD + número, sem o 55 ('' se vazio). */
+export function prodoctorPhoneNumber(phone: string): string {
+  const full = normalizeBrazilianPhone(phone)
+  return full ? full.slice(2) : phone.replace(/\D/g, '')
+}
+
 /** Sem acento, minúsculas, espaços colapsados. */
 function normalizeName(name: string): string {
   return name
@@ -93,9 +99,7 @@ export async function findOrCreateProdoctorPatient(
     }
   }
 
-  // DDD + número, sem o 55
-  const full = normalizeBrazilianPhone(input.phone)
-  const local = full ? full.slice(2) : input.phone.replace(/\D/g, '')
+  const local = prodoctorPhoneNumber(input.phone)
   if (local && normalizeName(input.fullName)) {
     const wantedName = normalizeName(input.fullName)
     const matches = (await search(conn, local, CAMPO_TELEFONE)).filter(p =>

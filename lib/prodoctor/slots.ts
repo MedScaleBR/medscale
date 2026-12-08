@@ -119,11 +119,15 @@ export async function getProdoctorFreeSlotsByDay(
   return result
 }
 
+/** Data ('AAAA-MM-DD') e hora ('HH:mm') do instante no fuso de São Paulo. */
+export function saoPauloDayAndTime(start: Date): { day: string; hm: string } {
+  const local = new TZDate(start, TZ)
+  return { day: format(local, 'yyyy-MM-dd'), hm: format(local, 'HH:mm') }
+}
+
 /** Revalidação sem cache: o horário (data+hora SP) ainda está livre? Lança erros do cliente. */
 export async function isProdoctorSlotFree(conn: ProdoctorConnection, start: Date): Promise<boolean> {
-  const local = new TZDate(start, TZ)
-  const day = format(local, 'yyyy-MM-dd')
-  const hm = format(local, 'HH:mm')
+  const { day, hm } = saoPauloDayAndTime(start)
   const byDay = await fetchSlots(conn, day, day)
   return (byDay[day] ?? []).includes(hm)
 }
