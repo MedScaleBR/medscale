@@ -111,7 +111,7 @@ async function main() {
   let hm = byDay[day][0]
   const wanted = process.env.PRODOCTOR_SLOT?.trim()
   if (wanted) {
-    const [wDay, wHm] = wanted.split(/s+/)
+    const [wDay, wHm] = wanted.split(/\s+/)
     if (!wDay || !wHm || !(byDay[wDay] ?? []).includes(wHm)) {
       console.error('PRODOCTOR_SLOT "' + wanted + '" não está na lista de horários livres acima.')
       process.exit(1)
@@ -120,7 +120,7 @@ async function main() {
     hm = wHm
   }
   const start = new Date(day + 'T' + hm + ':00-03:00')
-  const stamp = new Date().toISOString().replace(/D/g, '').slice(0, 14)
+  const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14)
   const patient = {
     patientId: 'smoke-' + stamp,
     fullName: 'TESTE MEDSCALE ' + stamp,
@@ -153,7 +153,10 @@ async function main() {
     const dup = await probe('POST', '/api/v1/Agenda/Inserir', buildAgendamentoBody(conn, input, pacienteCodigo))
     if (dup.ok) {
       console.log('!!! ATENÇÃO: o ProDoctor ACEITOU um segundo agendamento no horário ocupado. Desmarcando o duplicado agora.')
-      await probe('PATCH', '/api/v1/Agenda/Desmarcar', id)
+      const cleanup = await probe('PATCH', '/api/v1/Agenda/Desmarcar', id)
+      if (!cleanup.ok) {
+        console.log('!!! FALHOU ao desmarcar a duplicata — desmarque à mão no ProDoctor: ' + day + ' ' + hm)
+      }
     }
 
     title('4. Desmarcar (caminho normal: cancelOnProdoctor)')
