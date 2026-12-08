@@ -76,6 +76,8 @@ interface UnitInfo extends UnitWorkingDays {
   botSettings?: WorkspaceBotSettings
   // Particular e convênios aceitos nesta unidade. Ausente = o da account (todos).
   coverage?: UnitCoverage
+  // Unidade ProDoctor cuja agenda não pôde ser lida agora. Ausente = false.
+  prodoctorUnavailable?: boolean
 }
 
 function isExternalUnit(u: UnitInfo): boolean {
@@ -375,6 +377,11 @@ Cada unidade aceita convênios diferentes, e nem toda unidade atende particular 
       } else if (u.isOutsourced) {
         bits.push(
           '⚠️ Agendamento confirmado pela clínica parceira: exige nome completo e data de nascimento antes de agendar, além do convênio (ou particular).'
+        )
+      }
+      if (u.prodoctorUnavailable) {
+        bits.push(
+          'Agenda indisponível agora: não ofereça nem confirme horário desta unidade. Diga que a equipe vai confirmar o horário por aqui e use [HANDOFF].'
         )
       }
       return `• ${u.name} (id: ${u.id})${bits.length ? `\n  ${bits.join('\n  ')}` : ''}`

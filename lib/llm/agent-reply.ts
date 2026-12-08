@@ -51,6 +51,7 @@ export function buildAgentPrompt(ctx: AgentContext): { stable: string; dynamic: 
       isOutsourced: u.isOutsourced,
       botSettings: u.botSettings,
       coverage: ctx.coverageByUnit[u.id],
+      prodoctorUnavailable: ctx.prodoctorUnavailableUnitIds.includes(u.id),
     })),
     freeSlotsByUnit: ctx.freeSlotsByUnit,
     procedureCatalogByUnit: ctx.procedureCatalogByUnit,

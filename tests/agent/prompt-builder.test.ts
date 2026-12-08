@@ -419,3 +419,21 @@ describe('buildDynamicSystemPrompt — unidade terceirizada', () => {
     expect(ANTI_INJECTION_BLOCK).toContain('NASCIMENTO_PACIENTE')
   })
 })
+
+describe('buildDynamicSystemPrompt — unidade ProDoctor', () => {
+  const AVISO =
+    'Agenda indisponível agora: não ofereça nem confirme horário desta unidade. Diga que a equipe vai confirmar o horário por aqui e use [HANDOFF].'
+
+  it('unidade ProDoctor indisponível recebe o aviso', () => {
+    const prompt = build({}, { units: [{ ...UNIT, prodoctorUnavailable: true }, { ...UNIT, id: 'w2', name: 'Sul' }] })
+    const linhaPd = prompt.slice(prompt.indexOf('• Clínica Teste (id: w1)'), prompt.indexOf('• Sul (id: w2)'))
+    expect(linhaPd).toContain(AVISO)
+    expect(prompt.split(AVISO)).toHaveLength(2)
+  })
+
+  it('sem a flag, nenhum aviso', () => {
+    for (const units of [[UNIT], [{ ...UNIT, prodoctorUnavailable: false }]]) {
+      expect(build({}, { units })).not.toContain('Agenda indisponível agora')
+    }
+  })
+})
