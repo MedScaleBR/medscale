@@ -66,7 +66,7 @@ Casos que a spec implica e que mais provavelmente vão morder; cada um tem teste
 
 ---
 
-### Tarefa 1: Migration, schema e tipos
+### Task 1: Migration, schema e tipos
 
 **Arquivos:**
 - Criar: `supabase/migration_prodoctor.sql`
@@ -95,7 +95,7 @@ Casos que a spec implica e que mais provavelmente vão morder; cada um tem teste
 
 ---
 
-### Tarefa 2: Cliente HTTP
+### Task 2: Cliente HTTP
 
 **Arquivos:** criar `lib/prodoctor/client.ts`; teste `tests/prodoctor/client.test.ts`
 
@@ -136,7 +136,7 @@ Regras: `message.suprimirAlerta` não vazio → `ProdoctorValidationError` com `
 
 ---
 
-### Tarefa 3: Conexão e catálogo
+### Task 3: Conexão e catálogo
 
 **Arquivos:** criar `lib/prodoctor/connection.ts`, `lib/prodoctor/catalog.ts`; testes `tests/prodoctor/connection.test.ts`, `tests/prodoctor/catalog.test.ts`
 
@@ -177,7 +177,7 @@ Os nomes das listas no payload: confira no swagger (`components.schemas` das res
 
 ---
 
-### Tarefa 4: Horários livres com cache
+### Task 4: Horários livres com cache
 
 **Arquivos:** criar `lib/prodoctor/slots.ts`; teste `tests/prodoctor/slots.test.ts`
 
@@ -211,7 +211,7 @@ Chamada: `POST /api/v1/Agenda/Livres` com `{ quantidade: 5000, periodo: { dataIn
 
 ---
 
-### Tarefa 5: Paciente no ProDoctor
+### Task 5: Paciente no ProDoctor
 
 **Arquivos:** criar `lib/prodoctor/patients.ts`; teste `tests/prodoctor/patients.test.ts`
 
@@ -240,7 +240,7 @@ Ordem (spec, "patients.ts"): (1) `prodoctor_patients` do par workspace+paciente;
 
 ---
 
-### Tarefa 6: Marcar e desmarcar no ProDoctor
+### Task 6: Marcar e desmarcar no ProDoctor
 
 **Arquivos:** criar `lib/prodoctor/booking.ts`; teste `tests/prodoctor/booking.test.ts`
 
@@ -281,7 +281,7 @@ Formato de `Detalhar` (request e onde vem o paciente): conferir no swagger (`Age
 
 ---
 
-### Tarefa 7: Clara enxerga a unidade ProDoctor
+### Task 7: Clara enxerga a unidade ProDoctor
 
 **Arquivos:** modificar `lib/bot/config.ts`, `lib/llm/agent-context.ts`, `lib/bot/prompt-builder.ts`, `tests/helpers/agent-harness.ts` (`UNIT.prodoctorEnabled = false`); testes `tests/agent/prodoctor-context.test.ts`, `tests/agent/prompt-builder.test.ts` (novo caso)
 
@@ -303,7 +303,7 @@ Formato de `Detalhar` (request e onde vem o paciente): conferir no swagger (`Age
 
 ---
 
-### Tarefa 8: Clara marca e cancela no ProDoctor
+### Task 8: Clara marca e cancela no ProDoctor
 
 **Arquivos:** modificar `lib/llm/agent.ts` (`bookAppointment`, `cancelAppointment`, `applyEffects`), `lib/llm/agent-plan.ts`; criar `lib/prodoctor/notify.ts`; teste `tests/agent/prodoctor-booking.test.ts`
 
@@ -330,7 +330,7 @@ Formato de `Detalhar` (request e onde vem o paciente): conferir no swagger (`Age
 
 ---
 
-### Tarefa 9: /agenda somente leitura e lista de espera
+### Task 9: /agenda somente leitura e lista de espera
 
 **Arquivos:** modificar `app/api/appointments/[id]/route.ts` (PATCH e DELETE), `app/api/cron/waitlist/route.ts`, componente da /agenda que mostra as ações da consulta (localizar com `grep -rn "api/appointments/" components app/(dashboard)/agenda`); testes `tests/prodoctor/appointments-readonly.test.ts`, `tests/prodoctor/waitlist-cron.test.ts`
 
@@ -348,7 +348,7 @@ Formato de `Detalhar` (request e onde vem o paciente): conferir no swagger (`Age
 
 ---
 
-### Tarefa 10: Rotas de configuração
+### Task 10: Rotas de configuração
 
 **Arquivos:** criar `app/api/prodoctor/connections/route.ts` (GET), `app/api/prodoctor/connections/[workspaceId]/route.ts` (PUT), `app/api/prodoctor/test/route.ts` (POST), `app/api/prodoctor/catalog/[workspaceId]/route.ts` (GET), `app/api/prodoctor/insurer-map/[workspaceId]/route.ts` (GET, PUT); criar `lib/prodoctor/validate.ts`; testes `tests/prodoctor/routes.test.ts`
 
@@ -374,7 +374,7 @@ Formato de `Detalhar` (request e onde vem o paciente): conferir no swagger (`Age
 
 ---
 
-### Tarefa 11: Telas
+### Task 11: Telas
 
 **Arquivos:** criar `components/configuracoes/ProdoctorCard.tsx`; modificar `components/configuracoes/SettingsClient.tsx` (montar o card dentro de `canManageIntegrations`, depois de `MetaIntegrationsCard`), `components/locais/UnitBotSummary.tsx`, `app/(dashboard)/locais/[id]/page.tsx`, `app/(admin)/admin/accounts/[id]/workspaces/page.tsx`
 
@@ -394,7 +394,7 @@ Comportamento (layout no esboço da spec, seção "Telas"; estilo dos cards vizi
 
 ---
 
-### Tarefa 12: Smoke test e roteiro
+### Task 12: Smoke test e roteiro
 
 **Arquivos:** criar `scripts/prodoctor-smoke.ts`, `docs/prodoctor-smoke.md`
 
