@@ -73,3 +73,6 @@ export async function loadProdoctorInsurerMap(
     .eq('workspace_id', workspaceId)
   return new Map((data ?? []).map((r) => [r.insurer_id, r.convenio_codigo]))
 }
+
+// Constantes em arquivo próprio (sem imports de servidor) para a /agenda no cliente usá-las.
+export { PRODOCTOR_READONLY_ERROR, PRODOCTOR_LOCKED_FIELDS } from '@/lib/prodoctor/readonly'
