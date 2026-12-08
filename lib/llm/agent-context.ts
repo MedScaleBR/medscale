@@ -11,10 +11,12 @@ import { buildCoverageByUnit, mergeCoverages, type UnitCoverage } from '@/lib/bo
 import type { Database } from '@/types/database'
 import { PENDING_EXTERNAL_STATUS } from '@/types/database'
 
-// Etapa 1 do agente: montar o contexto de uma mensagem. Este arquivo só LÊ.
-// A produção (lib/llm/agent.ts) cria paciente e conversa antes e passa o que
-// leu; o simulador da Clara (/admin) passa paciente, conversa e histórico
-// fictícios. Nada aqui grava no banco nem envia mensagem.
+// Etapa 1 do agente: montar o contexto de uma mensagem. Este arquivo LÊ os
+// dados da conversa. A produção (lib/llm/agent.ts) cria paciente e conversa
+// antes e passa o que leu; o simulador da Clara (/admin) passa paciente,
+// conversa e histórico fictícios. Não envia mensagem nem grava dados do
+// paciente/consulta; a única escrita é de diagnóstico do ProDoctor (resultado
+// da chamada na conexão e o cache de horários livres), também no simulador.
 
 type SupabaseAdmin = SupabaseClient<Database>
 
@@ -134,14 +136,15 @@ export async function collectFreeSlots(
 }
 
 // Slots livres de uma unidade ProDoctor (leitura, com o cache do ProDoctor).
-// Conexão ilegível/desligada ou falha na API: sem horários e `unavailable`;
-// a falha fica registrada na conexão para a tela de configurações.
+// Conexão ilegível/desligada (ou erro ao lê-la) ou falha na API: sem horários
+// e `unavailable`, sem derrubar o contexto; a falha da API fica registrada na
+// conexão para a tela de configurações.
 async function collectProdoctorSlots(
   supabase: SupabaseAdmin,
   unit: UnitContext,
   now: Date
 ): Promise<{ slots: Record<string, string[]>; unavailable: boolean }> {
-  const conn = await loadProdoctorConnection(supabase, unit.id)
+  const conn = await loadProdoctorConnection(supabase, unit.id).catch(() => null)
   if (!conn) return { slots: {}, unavailable: true }
   try {
     const slots = await getProdoctorFreeSlotsByDay(supabase, conn, now, {

@@ -171,4 +171,14 @@ describe('buildAgentContext — ProDoctor', () => {
     expect(getProdoctorFreeSlotsByDay).not.toHaveBeenCalled()
     expect(getFreeSlotsByDayForBot).not.toHaveBeenCalled()
   })
+  it('falha ao carregar a conexão marca a unidade indisponível sem derrubar o contexto', async () => {
+    loadProdoctorConnection.mockRejectedValue(new Error('db down'))
+
+    const ctx = await context([unit('w-pd', { prodoctorEnabled: true }), unit('w2')])
+
+    expect(ctx.freeSlotsByUnit['w-pd']).toEqual({})
+    expect(ctx.prodoctorUnavailableUnitIds).toEqual(['w-pd'])
+    expect(ctx.freeSlotsByUnit.w2).toEqual({ '2026-12-09': ['08:00'] })
+    expect(getProdoctorFreeSlotsByDay).not.toHaveBeenCalled()
+  })
 })
