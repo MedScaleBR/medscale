@@ -392,6 +392,38 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     expect(lastSentMessage()).toBe('Consulta confirmada!')
   })
 
+  it('unidade ligada há pouco (cache velho) marca no ProDoctor', async () => {
+    // getBotConfig/getAccountUnits ainda dizem "sem ProDoctor" (cache de 5 min),
+    // mas a conexão já está ligada no banco.
+    state.units = [{ ...UNIT, botSettings: { ...UNIT.botSettings!, intakeFields: ['full_name', 'birth_date', 'insurance'] } }]
+    const supabase = setup({ prodoctor_connections: { select: { data: { workspace_id: 'w1' }, error: null } } })
+    state.claudeResponses = [PARTICULAR_OK]
+
+    await processIncomingMessage(PARAMS)
+
+    const check = supabase.callsTo('prodoctor_connections', 'select')
+    expect(check.length).toBeGreaterThan(0)
+    expect(check[0].filters).toContainEqual(['eq', 'workspace_id', 'w1'])
+    expect(check[0].filters).toContainEqual(['eq', 'enabled', true])
+    expect(pd.bookOnProdoctor).toHaveBeenCalledTimes(1)
+    expect(isSlotAvailable).not.toHaveBeenCalled()
+    expect(createEvent).not.toHaveBeenCalled()
+    expect(supabase.callsTo('appointments', 'insert')[0]?.payload).toMatchObject({ prodoctor_paciente_codigo: 501 })
+    expect(lastSentMessage()).toBe('Consulta confirmada!')
+  })
+
+  it('erro ao reler a conexão mantém o fluxo do Google', async () => {
+    state.units = [{ ...UNIT }]
+    const supabase = setup({ prodoctor_connections: { select: { data: null, error: { message: 'relation does not exist' } } } })
+    state.claudeResponses = [PARTICULAR_OK]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
+    expect(isSlotAvailable).toHaveBeenCalled()
+    expect(supabase.callsTo('appointments', 'insert')).toHaveLength(1)
+  })
+
   it('cancelamento de consulta sem dados ProDoctor não chama o ProDoctor', async () => {
     state.units = [{ ...UNIT }]
     const supabase = setup({

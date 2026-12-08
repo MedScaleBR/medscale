@@ -689,11 +689,11 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
       }
 
       case 'book': {
-        const booked = await bookAppointment(ctx, plan, io, effect)
+        const { result: booked, prodoctor } = await bookAppointment(ctx, plan, io, effect)
         if (booked === 'slot_taken') outcome.bookingFailed = true
         if (booked === 'prodoctor_failed') outcome.prodoctorFailed = true
         newBooking = booked === 'ok' ? 'ok' : 'failed'
-        newBookingProdoctor = unitById.get(effect.workspace_id)?.prodoctorEnabled === true
+        newBookingProdoctor = prodoctor
         break
       }
 
@@ -904,11 +904,44 @@ type ProdoctorCodes = {
 // gravar. 'slot_taken': o horário acabou de ser ocupado; 'prodoctor_failed': o
 // ProDoctor recusou ou falhou e a equipe já foi avisada. Na unidade ProDoctor,
 // a linha em appointments (espelho) só é gravada depois de o ProDoctor marcar.
+// `prodoctor`: a marcação seguiu pelo ProDoctor.
 async function bookAppointment(
   ctx: AgentContext,
   plan: AgentPlan,
   io: ApplyIo,
   effect: BookEffect
+): Promise<{ result: 'ok' | 'slot_taken' | 'prodoctor_failed'; prodoctor: boolean }> {
+  const prodoctor = await isProdoctorBookingUnit(ctx, io, effect.workspace_id)
+  return { result: await bookAppointmentIn(ctx, plan, io, effect, prodoctor), prodoctor }
+}
+
+// prodoctorEnabled vem do cache de getAccountUnits (5 min, por instância): uma
+// unidade ligada há pouco ainda pode aparecer sem ProDoctor. Antes de marcar só
+// na MedScale + Google, relê a conexão. Erro na leitura = segue o cache.
+async function isProdoctorBookingUnit(ctx: AgentContext, io: ApplyIo, unitId: string): Promise<boolean> {
+  const unit = ctx.unitById.get(unitId)
+  if (!unit) return false
+  if (unit.prodoctorEnabled) return true
+  if (unit.isOutsourced || unit.botSettings?.schedulingMode === 'external') return false
+  try {
+    const { data, error } = await io.supabase
+      .from('prodoctor_connections')
+      .select('workspace_id')
+      .eq('workspace_id', unitId)
+      .eq('enabled', true)
+      .maybeSingle()
+    return !error && !!data
+  } catch {
+    return false
+  }
+}
+
+async function bookAppointmentIn(
+  ctx: AgentContext,
+  plan: AgentPlan,
+  io: ApplyIo,
+  effect: BookEffect,
+  prodoctorUnit: boolean
 ): Promise<'ok' | 'slot_taken' | 'prodoctor_failed'> {
   const { supabase, conversationId } = io
   const { accountId, accountName, patientPhone, unitById } = ctx
@@ -919,8 +952,6 @@ async function bookAppointment(
   const resolvedProcedure = effect.procedure
   const selectedInsurer = effect.insurer
   const snapshotPrice = resolvedProcedure?.price ?? null
-
-  const prodoctorUnit = unitById.get(bookingUnitId)?.prodoctorEnabled === true
 
   if (!prodoctorUnit) {
     const stillAvailable = await isSlotAvailable(bookingUnitId, scheduledAt, durationMin).catch(() => true)

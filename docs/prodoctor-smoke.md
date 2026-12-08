@@ -51,5 +51,6 @@ O script usa um banco de mentira em memória: nada é gravado no MedScale. A sen
 - [ ] `TOKEN_ENCRYPTION_KEY` já existe no Vercel (confirmar).
 - [ ] Pedir à clínica que a chave da API mantenha as permissões **Acessar, Incluir e Alterar** na Agenda.
 - [ ] Lembrar a clínica de que o limite de 120 requisições por minuto é **compartilhado** com as outras integrações dela.
-- [ ] Unidades ProDoctor com regras antigas de "Expediente presencial" ainda recebem "dias de atendimento" no prompt da Clara: revisar e limpar essas regras ao ligar o ProDoctor.
+- [ ] O "Expediente presencial" da unidade deixa de valer com o ProDoctor ligado (dias e horários vêm do ProDoctor); só a "agenda aberta até" continua valendo.
 - [ ] Ligar a integração só depois de tudo acima.
+- [ ] Ligar fora do horário de atendimento e esperar 5 minutos antes de anunciar à clínica: as outras instâncias do servidor guardam a configuração da Clara por até 5 minutos.
