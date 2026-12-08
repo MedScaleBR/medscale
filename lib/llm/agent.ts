@@ -611,7 +611,13 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
   const { supabase, conversationId } = io
   const { accountId, accountName, botConfig, patientPhone, unitById } = ctx
   const patient = plan.patient
-  const outcome: ApplyOutcome = { bookingFailed: false, prodoctorFailed: false, outsourcedMessage: null, cancellationFailed: false }
+  const outcome: ApplyOutcome = {
+    bookingFailed: false,
+    prodoctorFailed: false,
+    prodoctorCancelFailed: false,
+    outsourcedMessage: null,
+    cancellationFailed: false,
+  }
   // Pedido à clínica parceira que não saiu (já havia pendente ou falhou) —
   // numa remarcação, aí a consulta antiga fica.
   let outsourcedNotRequested = false
@@ -706,7 +712,8 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
         if (cancelled === 'not_found') outcome.cancellationFailed = true
         // Remarcação com a nova marcada: a equipe já foi avisada de que a antiga
         // ficou no ProDoctor; o paciente recebe a confirmação normal.
-        if (cancelled === 'prodoctor_failed' && newBooking !== 'ok') outcome.cancellationFailed = true
+        // Cancelamento simples que o ProDoctor não desmarcou: a equipe foi avisada.
+        if (cancelled === 'prodoctor_failed' && newBooking !== 'ok') outcome.prodoctorCancelFailed = true
         break
       }
 

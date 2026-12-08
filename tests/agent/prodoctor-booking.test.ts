@@ -56,7 +56,7 @@ vi.mock('@/lib/prodoctor/notify', () => ({ escalateProdoctorFailure: pd.escalate
 vi.mock('@/lib/prodoctor/slots', () => ({ getProdoctorFreeSlotsByDay: pd.getProdoctorFreeSlotsByDay }))
 
 import { processIncomingMessage } from '@/lib/llm/agent'
-import { BOOKING_FAILED_MESSAGE, PRODOCTOR_FAILED_MESSAGE } from '@/lib/llm/agent-plan'
+import { BOOKING_FAILED_MESSAGE, PRODOCTOR_CANCEL_FAILED_MESSAGE, PRODOCTOR_FAILED_MESSAGE } from '@/lib/llm/agent-plan'
 import {
   resetAgentHarness,
   mergeSupabaseConfig,
@@ -306,7 +306,7 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     // A API respondeu: paciente diferente no horário não é falha da conexão.
     expect(pd.recordProdoctorResult).toHaveBeenCalledWith(expect.anything(), 'w1', null)
     expect(pd.recordProdoctorResult).not.toHaveBeenCalledWith(expect.anything(), 'w1', expect.any(Error))
-    expect(lastSentMessage()).not.toBe('Cancelado.')
+    expect(lastSentMessage()).toBe(PRODOCTOR_CANCEL_FAILED_MESSAGE)
   })
 
   it('cancelamento com ProDoctor fora do ar registra falha da conexão', async () => {
@@ -329,6 +329,7 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     expect(pd.cancelOnProdoctor).not.toHaveBeenCalled()
     expect(cancelledUpdates(supabase)).toHaveLength(0)
     expect(pd.escalateProdoctorFailure).toHaveBeenCalledTimes(1)
+    expect(lastSentMessage()).toBe(PRODOCTOR_CANCEL_FAILED_MESSAGE)
   })
 
   it.each([
@@ -441,5 +442,25 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
 
     expect(pd.cancelOnProdoctor).not.toHaveBeenCalled()
     expect(cancelledUpdates(supabase)).toHaveLength(1)
+  })
+})
+
+describe('resolveFinalMessage — desmarcação no ProDoctor falhou', () => {
+  it('avisa que a equipe vai confirmar, não que a consulta não foi encontrada', async () => {
+    const { resolveFinalMessage, CANCELLATION_FAILED_MESSAGE } = await import('@/lib/llm/agent-plan')
+    const message = {
+      fixed: null, outsourcedMissing: null, discountFlagged: false, messageForPatient: 'Cancelado.',
+      externalRequest: null, outOfHoursAppend: null, realHandoff: false, lastAssistantContent: undefined,
+    }
+    const outcome = {
+      bookingFailed: false, prodoctorFailed: false, prodoctorCancelFailed: true,
+      outsourcedMessage: null, cancellationFailed: false,
+    }
+    expect(resolveFinalMessage(message, outcome)).toBe(PRODOCTOR_CANCEL_FAILED_MESSAGE)
+    expect(PRODOCTOR_CANCEL_FAILED_MESSAGE).toBe(
+      'Não consegui desmarcar no sistema da clínica agora. Já avisei a equipe, que vai confirmar com você por aqui.'
+    )
+    expect(resolveFinalMessage(message, { ...outcome, prodoctorCancelFailed: false, cancellationFailed: true }))
+      .toBe(CANCELLATION_FAILED_MESSAGE)
   })
 })

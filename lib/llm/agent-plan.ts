@@ -44,6 +44,9 @@ export const UNIT_REQUIRED_MESSAGE =
 // Unidade ProDoctor: o ProDoctor recusou ou falhou — a Clara não confirma e a equipe assume.
 export const PRODOCTOR_FAILED_MESSAGE =
   'Não consegui concluir a marcação no sistema da clínica agora. Já avisei a equipe, que vai confirmar com você por aqui.'
+// Unidade ProDoctor: o cancelamento não foi feito lá — a equipe foi avisada e a Clara está pausada.
+export const PRODOCTOR_CANCEL_FAILED_MESSAGE =
+  'Não consegui desmarcar no sistema da clínica agora. Já avisei a equipe, que vai confirmar com você por aqui.'
 export const CANCELLATION_FAILED_MESSAGE =
   'Não encontrei essa consulta no sistema para cancelar agora. Pode confirmar comigo a data e o horário certos? Se preferir, chamo alguém da equipe para te ajudar.'
 
@@ -160,6 +163,8 @@ export interface ApplyOutcome {
   bookingFailed: boolean
   /** Unidade ProDoctor: a marcação não foi feita e a equipe foi avisada. */
   prodoctorFailed: boolean
+  /** Unidade ProDoctor: o cancelamento (sem remarcação) não foi feito lá e a equipe foi avisada. */
+  prodoctorCancelFailed: boolean
   outsourcedMessage: string | null
   cancellationFailed: boolean
 }
@@ -207,6 +212,7 @@ export function resolveFinalMessage(m: MessagePlan, outcome: ApplyOutcome): stri
   if (m.fixed !== null) message = m.fixed
   else if (outcome.bookingFailed) message = BOOKING_FAILED_MESSAGE
   else if (outcome.prodoctorFailed) message = PRODOCTOR_FAILED_MESSAGE
+  else if (outcome.prodoctorCancelFailed) message = PRODOCTOR_CANCEL_FAILED_MESSAGE
   else if (outcome.outsourcedMessage ?? m.outsourcedMissing) message = (outcome.outsourcedMessage ?? m.outsourcedMissing)!
   else if (outcome.cancellationFailed) message = CANCELLATION_FAILED_MESSAGE
   // Vazia de propósito: o paciente recebe só a mensagem genérica de transição
@@ -707,6 +713,7 @@ export async function planEffects(
   const predicted = resolveFinalMessage(message, {
     bookingFailed: false,
     prodoctorFailed: false,
+    prodoctorCancelFailed: false,
     outsourcedMessage: outsourcedPlanned ? requestedMessage({ scheduledAt: outsourcedPlanned.start, unitName: outsourcedPlanned.unitName }) : null,
     cancellationFailed: false,
   })
