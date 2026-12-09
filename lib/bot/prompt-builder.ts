@@ -76,6 +76,16 @@ interface UnitInfo extends UnitWorkingDays {
   botSettings?: WorkspaceBotSettings
   // Particular e convênios aceitos nesta unidade. Ausente = o da account (todos).
   coverage?: UnitCoverage
+  // Unidade ProDoctor cuja agenda não pôde ser lida agora. Ausente = false.
+  prodoctorUnavailable?: boolean
+  // Agenda oficial no ProDoctor: os dias vêm de lá, não do expediente da MedScale. Ausente = false.
+  prodoctorEnabled?: boolean
+}
+
+// Dias de atendimento tirados do expediente da MedScale. Na unidade ProDoctor
+// o expediente não é usado: os horários (e os dias) vêm do ProDoctor.
+function hasMedscaleWorkingDays(u: UnitInfo): boolean {
+  return !u.prodoctorEnabled && hasWorkingDays(u)
 }
 
 function isExternalUnit(u: UnitInfo): boolean {
@@ -93,7 +103,7 @@ function workingDaysText(u: UnitInfo): string {
 // dos horários livres, para a Clara explicar por que não há a semana seguinte.
 // Vazio quando nenhuma regra repete com intervalo > 1 (prompt igual ao de antes).
 function spacedScheduleLine(u: UnitInfo | undefined): string {
-  if (!u || !hasSpacedRule(u)) return ''
+  if (!u || u.prodoctorEnabled || !hasSpacedRule(u)) return ''
   return `Atendimento nesta unidade: ${describeSchedule(u.scheduleRules!)}.\n`
 }
 
@@ -102,6 +112,8 @@ const brDate = (date: string) => date.split('-').reverse().join('/')
 // Dias bloqueados inteiros (feriado, férias) dentro da agenda aberta, a partir
 // de amanhã. Máximo 8, para o prompt não crescer.
 function blockedDatesLine(u: UnitInfo, today: string): string {
+  // ProDoctor: os bloqueios da clínica já saem dos horários livres de lá.
+  if (u.prodoctorEnabled) return ''
   const blocked = (u.blockedDates ?? [])
     .filter((d) => d > today && isBookingOpen(u, d))
     .sort()
@@ -365,7 +377,7 @@ Cada unidade aceita convênios diferentes, e nem toda unidade atende particular 
       const bits = [
         u.address ? `Endereço: ${u.address}` : null,
         u.businessHours ? `Horário presencial: ${u.businessHours}` : null,
-        hasWorkingDays(u) ? `Dias de atendimento: ${workingDaysText(u)}` : null,
+        hasMedscaleWorkingDays(u) ? `Dias de atendimento: ${workingDaysText(u)}` : null,
         u.directionsParking ? `Como chegar/estacionamento: ${u.directionsParking}` : null,
         u.contactInfo ? `Contato: ${u.contactInfo}` : null,
       ].filter(Boolean)
@@ -377,6 +389,11 @@ Cada unidade aceita convênios diferentes, e nem toda unidade atende particular 
           '⚠️ Agendamento confirmado pela clínica parceira: exige nome completo e data de nascimento antes de agendar, além do convênio (ou particular).'
         )
       }
+      if (u.prodoctorUnavailable) {
+        bits.push(
+          'Agenda indisponível agora: não ofereça nem confirme horário desta unidade. Diga que a equipe vai confirmar o horário por aqui e use [HANDOFF].'
+        )
+      }
       return `• ${u.name} (id: ${u.id})${bits.length ? `\n  ${bits.join('\n  ')}` : ''}`
     })
     .join('\n')
@@ -385,7 +402,7 @@ Cada unidade aceita convênios diferentes, e nem toda unidade atende particular 
   // Vale também para a agenda externa: lá a Clara não oferece horário, mas
   // avisa os dias antes de passar o pedido à equipe. Vazio quando nenhuma
   // unidade tem expediente cadastrado.
-  const workingDaysUnits = units.filter(hasWorkingDays)
+  const workingDaysUnits = units.filter(hasMedscaleWorkingDays)
   const workingDaysSection = workingDaysUnits.length > 0
     ? `
 ## Dias de atendimento — IMPORTANTE

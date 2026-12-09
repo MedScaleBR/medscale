@@ -41,6 +41,12 @@ export const BOOKING_FAILED_MESSAGE =
   'Poxa, esse horário acabou de ficar indisponível. Pode escolher outro horário entre os que te passei, por favor?'
 export const UNIT_REQUIRED_MESSAGE =
   'Só preciso confirmar: em qual unidade você prefere ser atendido?'
+// Unidade ProDoctor: o ProDoctor recusou ou falhou — a Clara não confirma e a equipe assume.
+export const PRODOCTOR_FAILED_MESSAGE =
+  'Não consegui concluir a marcação no sistema da clínica agora. Já avisei a equipe, que vai confirmar com você por aqui.'
+// Unidade ProDoctor: o cancelamento não foi feito lá — a equipe foi avisada e a Clara está pausada.
+export const PRODOCTOR_CANCEL_FAILED_MESSAGE =
+  'Não consegui desmarcar no sistema da clínica agora. Já avisei a equipe, que vai confirmar com você por aqui.'
 export const CANCELLATION_FAILED_MESSAGE =
   'Não encontrei essa consulta no sistema para cancelar agora. Pode confirmar comigo a data e o horário certos? Se preferir, chamo alguém da equipe para te ajudar.'
 
@@ -155,6 +161,10 @@ export interface MessagePlan {
 /** Resultado do que só a execução sabe (revalidação do horário, pedido à clínica, cancelamento). */
 export interface ApplyOutcome {
   bookingFailed: boolean
+  /** Unidade ProDoctor: a marcação não foi feita e a equipe foi avisada. */
+  prodoctorFailed: boolean
+  /** Unidade ProDoctor: o cancelamento (sem remarcação) não foi feito lá e a equipe foi avisada. */
+  prodoctorCancelFailed: boolean
   outsourcedMessage: string | null
   cancellationFailed: boolean
 }
@@ -201,6 +211,8 @@ export function resolveFinalMessage(m: MessagePlan, outcome: ApplyOutcome): stri
   let message: string
   if (m.fixed !== null) message = m.fixed
   else if (outcome.bookingFailed) message = BOOKING_FAILED_MESSAGE
+  else if (outcome.prodoctorFailed) message = PRODOCTOR_FAILED_MESSAGE
+  else if (outcome.prodoctorCancelFailed) message = PRODOCTOR_CANCEL_FAILED_MESSAGE
   else if (outcome.outsourcedMessage ?? m.outsourcedMissing) message = (outcome.outsourcedMessage ?? m.outsourcedMissing)!
   else if (outcome.cancellationFailed) message = CANCELLATION_FAILED_MESSAGE
   // Vazia de propósito: o paciente recebe só a mensagem genérica de transição
@@ -356,7 +368,10 @@ export async function planEffects(
   let bookingNotOpen: { unitName: string; openUntil: string } | null = null
   if (!externalBookingBlocked && markers.confirmedDate !== null && bookingUnitForDays) {
     const date = saoPauloDate(markers.confirmedDate)
-    if (!attendsOn(bookingUnitForDays, date)) {
+    // Unidade ProDoctor: o expediente e os bloqueios da MedScale não valem — o
+    // ProDoctor é a agenda oficial e os horários livres dele já os refletem.
+    // A agenda aberta até continua valendo.
+    if (!bookingUnitForDays.prodoctorEnabled && !attendsOn(bookingUnitForDays, date)) {
       console.warn(`[working-days] AGENDAMENTO_CONFIRMADO em dia sem atendimento workspace=${bookingUnitForDays.id}`)
       effects.push({ kind: 'ignored_marker', marker: 'AGENDAMENTO_CONFIRMADO', reason: 'closed_day', workspace_id: bookingUnitForDays.id })
       closedDay = { unitName: bookingUnitForDays.name, days: bookingUnitForDays.workingDays!, unit: bookingUnitForDays, date }
@@ -515,7 +530,7 @@ export async function planEffects(
   if (markers.waitlistDesired && ctx.waitlistEnabled && !markers.confirmedDate && patient) {
     const waitlistUnitId = validMarkerUnit(markers.unitId) ?? ctx.currentUnitId ?? singleUnitId
     const waitlistUnit = waitlistUnitId ? unitById.get(waitlistUnitId) : undefined
-    if (waitlistUnit && !attendsOn(waitlistUnit, markers.waitlistDesired.date)) {
+    if (waitlistUnit && !waitlistUnit.prodoctorEnabled && !attendsOn(waitlistUnit, markers.waitlistDesired.date)) {
       // A vaga nunca vai abrir: a unidade não atende nesse dia.
       console.warn(`[working-days] LISTA_ESPERA em dia sem atendimento workspace=${waitlistUnit.id}`)
       effects.push({ kind: 'ignored_marker', marker: 'LISTA_ESPERA', reason: 'closed_day', workspace_id: waitlistUnit.id })
@@ -697,6 +712,8 @@ export async function planEffects(
   // Previsão do que o paciente veria, supondo que os efeitos deem certo.
   const predicted = resolveFinalMessage(message, {
     bookingFailed: false,
+    prodoctorFailed: false,
+    prodoctorCancelFailed: false,
     outsourcedMessage: outsourcedPlanned ? requestedMessage({ scheduledAt: outsourcedPlanned.start, unitName: outsourcedPlanned.unitName }) : null,
     cancellationFailed: false,
   })

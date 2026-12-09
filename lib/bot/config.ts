@@ -1,6 +1,6 @@
 import { createAdminClient } from '@/lib/supabase/server'
 import { isOutsourcedWorkspace } from '@/lib/outsourced/config'
-import { getWorkspaceBotSettings, type WorkspaceBotSettings } from '@/lib/bot/unit-settings'
+import { getWorkspaceBotSettings, INTAKE_FIELDS, type IntakeField, type WorkspaceBotSettings } from '@/lib/bot/unit-settings'
 import type { Database, NumberSource } from '@/types/database'
 import type { ScheduleRule, UnitWorkingDays } from '@/lib/bot/working-days'
 import { addDaysToDate } from '@/lib/scheduling/recurrence'
@@ -55,7 +55,13 @@ export interface UnitContext extends UnitWorkingDays {
   // Atende particular nesta unidade. null/ausente = coluna ainda não migrada
   // (vale o bot_config.accepts_private da account — ver lib/bot/unit-insurance.ts).
   acceptsPrivate?: boolean | null
+  // Agenda oficial no ProDoctor (conexão ligada em prodoctor_connections).
+  // Sempre false em unidade terceirizada ou com agenda externa.
+  prodoctorEnabled: boolean
 }
+
+// Dados que o ProDoctor exige para marcar: entram na coleta da unidade.
+const PRODOCTOR_INTAKE_FIELDS: readonly IntakeField[] = ['full_name', 'birth_date', 'insurance']
 
 const UNIT_COLUMNS =
   'id, name, address, directions_parking, contact_info, handoff_number, display_order, is_outsourced, external_clinic_phone'
@@ -146,6 +152,17 @@ export async function getAccountUnits(accountId: string): Promise<UnitContext[]>
   if (!data?.length) return []
 
   const workspaceIds = data.map((w) => w.id)
+  // Unidades com ProDoctor ligado. Consulta à parte: sem a tabela (migration
+  // pendente) ou com erro, nenhuma unidade é ProDoctor e as unidades carregam igual.
+  const prodoctorQuery = supabase
+    .from('prodoctor_connections')
+    .select('workspace_id')
+    .eq('account_id', accountId)
+    .eq('enabled', true)
+    .then(
+      (r) => (r.error ? [] : ((r.data ?? []) as { workspace_id: string }[])),
+      () => []
+    )
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date())
   type RuleRow = {
     workspace_id: string
@@ -164,7 +181,7 @@ export async function getAccountUnits(accountId: string): Promise<UnitContext[]>
       .order('day_of_week')
       .order('start_time')
   const ruleColumns = 'workspace_id, day_of_week, start_time, end_time'
-  const [rulesResult, { data: extras }, { data: blocks }] = await Promise.all([
+  const [rulesResult, { data: extras }, { data: blocks }, prodoctorRows] = await Promise.all([
     // Sem as colunas de repetição (migration pendente), toda regra vale toda semana.
     loadRules(`${ruleColumns}, interval_weeks, anchor_date`).then((r) => (r.error ? loadRules(ruleColumns) : r)),
     // Datas avulsas abertas (ex.: um sábado pontual) — contam como dia de atendimento.
@@ -185,7 +202,9 @@ export async function getAccountUnits(accountId: string): Promise<UnitContext[]>
       .gte('date', today)
       .lte('date', addDaysToDate(today, BLOCKED_DATES_HORIZON_DAYS))
       .order('date'),
+    prodoctorQuery,
   ])
+  const prodoctorIds = new Set(prodoctorRows.map((r) => r.workspace_id))
   const rules = (rulesResult.data ?? []) as unknown as RuleRow[]
   const blockedDates = new Map<string, string[]>()
   for (const block of (blocks ?? []) as { workspace_id: string; date: string; type?: string; start_time?: string | null }[]) {
@@ -223,29 +242,41 @@ export async function getAccountUnits(accountId: string): Promise<UnitContext[]>
     schedules.set(rule.workspace_id, schedule)
   }
 
-  return (data ?? []).map((w) => ({
-    id: w.id,
-    name: w.name,
-    address: w.address,
-    businessHours: schedules.has(w.id)
-      ? [...schedules.get(w.id)!]
-          .sort(([a], [b]) => a - b)
-          .map(([day, intervals]) => `${days[day]}: ${[...intervals].sort().join(', ')}`)
-          .join('; ') + ' (America/Sao_Paulo)'
-      : null,
-    workingDays: [...(schedules.get(w.id)?.keys() ?? [])].sort((a, b) => a - b),
-    extraDates: extraDates.get(w.id) ?? [],
-    scheduleRules: scheduleRules.get(w.id) ?? [],
-    blockedDates: blockedDates.get(w.id) ?? [],
-    bookingOpenUntil: w.booking_open_until ?? null,
-    directionsParking: w.directions_parking,
-    contactInfo: w.contact_info,
-    handoffNumber: w.handoff_number,
-    isOutsourced: isOutsourcedWorkspace(w),
-    externalClinicPhone: w.external_clinic_phone,
-    botSettings: getWorkspaceBotSettings(w),
-    acceptsPrivate: w.accepts_private ?? null,
-  }))
+  return (data ?? []).map((w) => {
+    const isOutsourced = isOutsourcedWorkspace(w)
+    const botSettings = getWorkspaceBotSettings(w)
+    const prodoctorEnabled =
+      prodoctorIds.has(w.id) && !isOutsourced && botSettings.schedulingMode !== 'external'
+    if (prodoctorEnabled) {
+      // Nome, nascimento e convênio passam a ser obrigatórios, na ordem canônica.
+      const fields = new Set<IntakeField>([...botSettings.intakeFields, ...PRODOCTOR_INTAKE_FIELDS])
+      botSettings.intakeFields = INTAKE_FIELDS.filter((f) => fields.has(f))
+    }
+    return {
+      id: w.id,
+      name: w.name,
+      address: w.address,
+      businessHours: schedules.has(w.id)
+        ? [...schedules.get(w.id)!]
+            .sort(([a], [b]) => a - b)
+            .map(([day, intervals]) => `${days[day]}: ${[...intervals].sort().join(', ')}`)
+            .join('; ') + ' (America/Sao_Paulo)'
+        : null,
+      workingDays: [...(schedules.get(w.id)?.keys() ?? [])].sort((a, b) => a - b),
+      extraDates: extraDates.get(w.id) ?? [],
+      scheduleRules: scheduleRules.get(w.id) ?? [],
+      blockedDates: blockedDates.get(w.id) ?? [],
+      bookingOpenUntil: w.booking_open_until ?? null,
+      directionsParking: w.directions_parking,
+      contactInfo: w.contact_info,
+      handoffNumber: w.handoff_number,
+      isOutsourced,
+      externalClinicPhone: w.external_clinic_phone,
+      botSettings,
+      acceptsPrivate: w.accepts_private ?? null,
+      prodoctorEnabled,
+    }
+  })
 }
 
 // Invalidar cache quando a account salvar novas configurações

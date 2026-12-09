@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { BRAZIL_UFS } from '@/lib/billing/constants'
 import { GoogleConnectButton } from './GoogleConnectButton'
 import { MetaIntegrationsCard } from './MetaIntegrationsCard'
+import { ProdoctorCard } from './ProdoctorCard'
 import { WorkspaceCalendarMap, type WorkspaceCalendarRow } from './WorkspaceCalendarMap'
 import type { AdAccountMapRow } from './AdAccountMap'
 import { friendlyErrorMessage } from '@/lib/friendly-errors'
@@ -184,6 +185,8 @@ export function SettingsClient({
         }}
         ads={metaAds}
       />
+
+      <ProdoctorCard />
 
       <Link
         href="/configuracoes/bot"

@@ -97,16 +97,22 @@ export function AgendaClient({
   const handleUpdate = async (id: string, values: AppointmentFormValues) => {
     setError(null)
     const prevStatus = appointments.find((a) => a.id === id)?.status
+    // Consulta do ProDoctor: paciente, horário e status não vão no corpo (a API recusaria).
+    const locked = values.prodoctor_readonly
+      ? {}
+      : {
+          patient_name: values.patient_name,
+          patient_phone: values.patient_phone,
+          scheduled_at: toIso(values.scheduled_at),
+          duration_min: values.duration_min,
+          status: values.status,
+        }
     const res = await fetch(`/api/appointments/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        patient_name: values.patient_name,
-        patient_phone: values.patient_phone,
-        scheduled_at: toIso(values.scheduled_at),
-        duration_min: values.duration_min,
+        ...locked,
         type: values.type,
-        status: values.status,
         notes: values.notes || null,
         price: values.price ? Number(values.price) : null,
         procedure_id: values.procedure_id || null,

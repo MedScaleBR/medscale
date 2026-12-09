@@ -27,6 +27,7 @@ import { AppointmentBillingFields, type AppointmentBillingValues } from '@/compo
 import type { InsurerOption } from '@/components/billing/PatientInsurances'
 import type { AppointmentType, AppointmentStatus, BillingType } from '@/types/database'
 import { UNDEFINED_TYPE_LABEL } from '@/lib/appointment-type'
+import { PRODOCTOR_READONLY_ERROR } from '@/lib/prodoctor/readonly'
 
 const UNDEFINED_TYPE_VALUE = 'nao_definido'
 
@@ -59,6 +60,8 @@ export interface AppointmentFormValues {
    */
   billing_type?: BillingType | null
   billing?: AppointmentBillingValues | null
+  /** Consulta espelhada do ProDoctor: paciente, horário e status só mudam lá. */
+  prodoctor_readonly?: boolean
 }
 
 export interface ModalWorkspaceOption {
@@ -155,6 +158,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
   const isConvenio = values.health_plan != null
   const showUnitPicker = workspaces.length > 1
   const billingMode = billingInsurers.length > 0
+  const readonly = Boolean(values.prodoctor_readonly)
 
   // Só o que a unidade escolhida aceita: particular e os convênios ligados a ela.
   const unit = workspaces.find((w) => w.id === values.workspace_id) ?? (workspaces.length === 1 ? workspaces[0] : undefined)
@@ -272,6 +276,8 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
         </div>
       )}
 
+      {readonly && <p className="text-sm text-gray-500">{PRODOCTOR_READONLY_ERROR}</p>}
+
       <div className="space-y-3">
           {showUnitPicker && (
             <div>
@@ -308,6 +314,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
             <Input
               id="patient_name"
               value={values.patient_name}
+              disabled={readonly}
               onChange={(e) => setValues((v) => ({ ...v, patient_name: e.target.value }))}
             />
           </div>
@@ -318,6 +325,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
               type="tel"
               placeholder="(11) 99999-9999"
               value={formatBrazilianPhone(values.patient_phone)}
+              disabled={readonly}
               onChange={(e) => setValues((v) => ({ ...v, patient_phone: e.target.value }))}
             />
           </div>
@@ -327,6 +335,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
               id="scheduled_at"
               type="datetime-local"
               value={values.scheduled_at}
+              disabled={readonly}
               onChange={(e) => setValues((v) => ({ ...v, scheduled_at: e.target.value }))}
             />
           </div>
@@ -336,6 +345,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
               <Input
                 type="number"
                 value={values.duration_min}
+                disabled={readonly}
                 onChange={(e) => setValues((v) => ({ ...v, duration_min: Number(e.target.value) }))}
               />
             </div>
@@ -491,6 +501,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
             <Label>Status</Label>
             <Select
               value={values.status}
+              disabled={readonly}
               onValueChange={(s) => setValues((v) => ({ ...v, status: s as AppointmentStatus }))}
             >
               <SelectTrigger>
@@ -521,7 +532,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
         {paymentBlocked && <p className="mt-3 text-xs text-red-600">{paymentProblem}</p>}
 
         <DialogFooter className="gap-2 sm:justify-between">
-          {onDelete && values.id ? (
+          {onDelete && values.id && !readonly ? (
             <Button variant="ghost" className="text-red-600 hover:text-red-700" onClick={onDelete}>
               Cancelar consulta
             </Button>

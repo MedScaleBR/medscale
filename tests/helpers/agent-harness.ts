@@ -16,6 +16,7 @@ export const UNIT: UnitContext = {
   isOutsourced: false,
   externalClinicPhone: null,
   botSettings: { schedulingMode: 'internal', intakeFields: [], botInstructions: null },
+  prodoctorEnabled: false,
 }
 
 // Estado compartilhado entre o arquivo de teste e as factories de vi.mock.
