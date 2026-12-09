@@ -51,9 +51,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ notified: 0 })
   }
 
-  const { bot, manual } = partitionWaitlist(entries as WaitlistRow[])
-
   const workspaceIds = [...new Set(entries.map((e) => e.workspace_id))]
+
+  // Unidades ProDoctor ficam de fora: a vaga livre vive no ProDoctor, e este
+  // cron só enxerga a disponibilidade do MedScale + Google. Erro → nenhuma pulada.
+  const { data: prodoctorUnits, error: prodoctorError } = await supabase
+    .from('prodoctor_connections')
+    .select('workspace_id')
+    .in('workspace_id', workspaceIds)
+    .eq('enabled', true)
+  const prodoctorIds = new Set(prodoctorError ? [] : (prodoctorUnits ?? []).map((c) => c.workspace_id))
+  const eligible = entries.filter((e) => !prodoctorIds.has(e.workspace_id))
+
+  const { bot, manual } = partitionWaitlist(eligible as WaitlistRow[])
   const accountIds = [...new Set(entries.map((e) => e.account_id))]
 
   const [{ data: workspaces }, { data: botConfigs }] = await Promise.all([

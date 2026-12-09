@@ -3,9 +3,18 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createSupabaseMock, filterValue, type SupabaseMock } from '../helpers/supabase-mock'
 
-const g = vi.hoisted(() => ({ supabase: null as unknown as SupabaseMock, redirect: vi.fn(), role: 'owner' }))
+const g = vi.hoisted(() => ({
+  supabase: null as unknown as SupabaseMock,
+  admin: null as unknown as SupabaseMock,
+  redirect: vi.fn(),
+  role: 'owner',
+}))
 vi.mock('next/navigation', () => ({ redirect: g.redirect, notFound: () => { throw new Error('Not found') } }))
-vi.mock('@/lib/supabase/server', () => ({ createClient: async () => g.supabase.client }))
+vi.mock('@/lib/supabase/server', () => ({
+  createClient: async () => g.supabase.client,
+  // Leitura de prodoctor_connections (service role): sem conexão por padrão.
+  createAdminClient: () => g.admin.client,
+}))
 vi.mock('@/lib/session/server', () => ({
   resolveActiveSession: async () => ({
     workspaceId: 'w1',
@@ -32,6 +41,7 @@ describe('expediente por local', () => {
   beforeEach(() => {
     g.role = 'owner'
     g.redirect.mockClear()
+    g.admin = createSupabaseMock({ prodoctor_connections: { select: { data: null, error: null } } })
     g.supabase = createSupabaseMock({
       workspaces: { select: { data: { id: 'w2', name: 'Zona Sul' } } },
       availability_rules: { select: { data: [rules[1]] } },
@@ -66,6 +76,17 @@ describe('expediente por local', () => {
     expect(html).toContain('Excluir horário')
     expect(html).toContain('Adicionar')
     expect(html).toContain('Bloquear dia')
+  })
+
+  it('unidade com ProDoctor ligado avisa que o expediente não é usado', async () => {
+    g.admin = createSupabaseMock({
+      prodoctor_connections: { select: { data: { enabled: true, usuario_nome: 'Dra. Ana' }, error: null } },
+    })
+    const page = await UnitPage({ params: Promise.resolve({ id: 'w2' }) })
+    const html = renderToStaticMarkup(page)
+    expect(html).toContain(
+      'Os horários e os dias que a Clara oferece nesta unidade vêm do ProDoctor. O expediente abaixo não é usado enquanto o ProDoctor estiver ligado.'
+    )
   })
 
   it('não consulta horários quando a unidade não pertence à conta', async () => {

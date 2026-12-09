@@ -14,6 +14,7 @@ import {
 } from '@/lib/outsourced/config'
 import { confirmOutsourcedAppointment } from '@/lib/outsourced/confirm'
 import { unitPaymentProblem } from '@/lib/billing/insurer-units'
+import { PRODOCTOR_LOCKED_FIELDS, PRODOCTOR_READONLY_ERROR } from '@/lib/prodoctor/connection'
 
 // Unidade terceirizada: o evento no Google é só um espaço reservado, então
 // cancelar apaga o evento (cancelEvent o deixaria riscado na agenda do médico).
@@ -80,6 +81,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   if (fetchError || !current) {
     return NextResponse.json({ error: fetchError?.message ?? 'Consulta não encontrada' }, { status: 404 })
+  }
+
+  // Espelho do ProDoctor: horário, paciente e status só mudam por lá (notas,
+  // preço, procedimento e convênio continuam editáveis).
+  if (current.prodoctor_paciente_codigo != null && PRODOCTOR_LOCKED_FIELDS.some((f) => f in body)) {
+    return NextResponse.json({ error: PRODOCTOR_READONLY_ERROR }, { status: 400 })
   }
 
   // Só a Clara põe a consulta em "Aguardando clínica"; quem já está nesse
@@ -274,13 +281,17 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   const supabase = await createClient()
   const { data: current, error: fetchError } = await supabase
     .from('appointments')
-    .select('gcal_event_id, status')
+    .select('gcal_event_id, status, prodoctor_paciente_codigo')
     .eq('id', id)
     .eq('workspace_id', session.workspaceId)
     .single()
 
   if (fetchError || !current) {
     return NextResponse.json({ error: fetchError?.message ?? 'Consulta não encontrada' }, { status: 404 })
+  }
+
+  if (current.prodoctor_paciente_codigo != null) {
+    return NextResponse.json({ error: PRODOCTOR_READONLY_ERROR }, { status: 400 })
   }
 
   if (current.gcal_event_id && current.status !== 'cancelado') {

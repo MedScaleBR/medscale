@@ -201,6 +201,7 @@ export function CalendarView({
       price: a.price != null ? String(a.price) : '',
       procedure_id: a.procedure_id ?? null,
       health_plan: a.health_plan ?? null,
+      prodoctor_readonly: a.prodoctor_paciente_codigo != null,
       billing_type: null,
       billing:
         a.billing_type === 'convenio' && a.insurer_id

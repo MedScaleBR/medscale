@@ -5,14 +5,18 @@ import { getAccountUnits, type BotConfig, type UnitContext } from '@/lib/bot/con
 import { getFreeSlotsByDayForBot } from '@/lib/google/availability'
 import { detectInjectionAttempt, type InjectionSignal } from '@/lib/bot/security'
 import type { IntakeField } from '@/lib/bot/unit-settings'
+import { loadProdoctorConnection, recordProdoctorResult } from '@/lib/prodoctor/connection'
+import { getProdoctorFreeSlotsByDay } from '@/lib/prodoctor/slots'
 import { buildCoverageByUnit, mergeCoverages, type UnitCoverage } from '@/lib/bot/unit-insurance'
 import type { Database } from '@/types/database'
 import { PENDING_EXTERNAL_STATUS } from '@/types/database'
 
-// Etapa 1 do agente: montar o contexto de uma mensagem. Este arquivo só LÊ.
-// A produção (lib/llm/agent.ts) cria paciente e conversa antes e passa o que
-// leu; o simulador da Clara (/admin) passa paciente, conversa e histórico
-// fictícios. Nada aqui grava no banco nem envia mensagem.
+// Etapa 1 do agente: montar o contexto de uma mensagem. Este arquivo LÊ os
+// dados da conversa. A produção (lib/llm/agent.ts) cria paciente e conversa
+// antes e passa o que leu; o simulador da Clara (/admin) passa paciente,
+// conversa e histórico fictícios. Não envia mensagem nem grava dados do
+// paciente/consulta; a única escrita é de diagnóstico do ProDoctor (resultado
+// da chamada na conexão e o cache de horários livres), também no simulador.
 
 type SupabaseAdmin = SupabaseClient<Database>
 
@@ -65,6 +69,8 @@ export interface AgentContext {
   isFirstMessage: boolean
   now: Date
   freeSlotsByUnit: Record<string, Record<string, string[]>>
+  /** Unidades ProDoctor cuja agenda não pôde ser lida nesta mensagem (sem horários). */
+  prodoctorUnavailableUnitIds: string[]
   upcomingAppointments: { id: string; label: string }[]
   upcomingAppointmentsAvailable: boolean
   procedureCatalogByUnit: Record<string, { id: string; name: string; price: number }[]>
@@ -129,6 +135,29 @@ export async function collectFreeSlots(
   return getFreeSlotsByDayForBot(unitId, now, { maxDays, openUntil }).catch(() => ({}))
 }
 
+// Slots livres de uma unidade ProDoctor (leitura, com o cache do ProDoctor).
+// Conexão ilegível/desligada (ou erro ao lê-la) ou falha na API: sem horários
+// e `unavailable`, sem derrubar o contexto; a falha da API fica registrada na
+// conexão para a tela de configurações.
+async function collectProdoctorSlots(
+  supabase: SupabaseAdmin,
+  unit: UnitContext,
+  now: Date
+): Promise<{ slots: Record<string, string[]>; unavailable: boolean }> {
+  const conn = await loadProdoctorConnection(supabase, unit.id).catch(() => null)
+  if (!conn) return { slots: {}, unavailable: true }
+  try {
+    const slots = await getProdoctorFreeSlotsByDay(supabase, conn, now, {
+      maxDays: 4,
+      openUntil: unit.bookingOpenUntil ?? null,
+    })
+    return { slots, unavailable: false }
+  } catch (err) {
+    await recordProdoctorResult(supabase, unit.id, err)
+    return { slots: {}, unavailable: true }
+  }
+}
+
 /** Dados da coleta já salvos no paciente — só quando alguma unidade coleta algo. */
 export async function loadStoredIntake(
   supabase: SupabaseAdmin,
@@ -175,13 +204,20 @@ export async function buildAgentContext(input: BuildAgentContextInput): Promise<
   const isFirstMessage = history.length <= 1
 
   // Horários livres reais por unidade (availability_rules + Google Calendar).
-  // Unidade com agenda externa não tem horários na MedScale.
+  // Unidade com agenda externa não tem horários na MedScale; unidade ProDoctor
+  // lê do ProDoctor e, se ele falhar, fica sem horários e marcada indisponível.
   const slotsPerUnit = await Promise.all(
-    units.map((u) => (isExternalUnit(base, u.id) ? Promise.resolve({}) : collectFreeSlots(u.id, now, 4, u.bookingOpenUntil ?? null)))
+    units.map((u) => {
+      if (isExternalUnit(base, u.id)) return Promise.resolve({ slots: {}, unavailable: false })
+      if (u.prodoctorEnabled) return collectProdoctorSlots(supabase, u, now)
+      return collectFreeSlots(u.id, now, 4, u.bookingOpenUntil ?? null).then((slots) => ({ slots, unavailable: false }))
+    })
   )
   const freeSlotsByUnit: Record<string, Record<string, string[]>> = {}
+  const prodoctorUnavailableUnitIds: string[] = []
   units.forEach((u, i) => {
-    freeSlotsByUnit[u.id] = slotsPerUnit[i]
+    freeSlotsByUnit[u.id] = slotsPerUnit[i].slots
+    if (slotsPerUnit[i].unavailable) prodoctorUnavailableUnitIds.push(u.id)
   })
 
   // Consultas futuras já agendadas deste paciente — todas as unidades. O
@@ -308,6 +344,7 @@ export async function buildAgentContext(input: BuildAgentContextInput): Promise<
     isFirstMessage,
     now,
     freeSlotsByUnit,
+    prodoctorUnavailableUnitIds,
     upcomingAppointments,
     upcomingAppointmentsAvailable: !upcomingError,
     procedureCatalogByUnit,

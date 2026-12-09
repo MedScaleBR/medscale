@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ArrowLeft } from 'lucide-react'
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient, createClient } from '@/lib/supabase/server'
 import { resolveActiveSession } from '@/lib/session/server'
 import { UnitDetailForm } from '@/components/locais/UnitDetailForm'
 import { AvailabilitySettings } from '@/components/configuracoes/AvailabilitySettings'
@@ -35,6 +35,17 @@ export default async function UnitPage({ params }: { params: Promise<{ id: strin
     // À parte: sem a migration da agenda aberta, a página abre sem o campo.
     supabase.from('workspaces').select('booking_open_until').eq('id', id).maybeSingle(),
   ])
+  // prodoctor_connections não tem policy: leitura pelo service role, só colunas seguras.
+  // Falha (ex.: migration ainda não aplicada) = página abre sem o aviso.
+  let prodoctor: { usuarioNome: string } | null = null
+  if (canManage) {
+    const { data: pd, error: pdError } = await createAdminClient()
+      .from('prodoctor_connections')
+      .select('enabled, usuario_nome')
+      .eq('workspace_id', id)
+      .maybeSingle()
+    if (!pdError && pd?.enabled) prodoctor = { usuarioNome: pd.usuario_nome ?? 'médico não informado' }
+  }
   const bookingWindowReady = !bookingWindowResult.error
   const bookingOpenUntil = bookingWindowResult.data?.booking_open_until ?? null
   const botSettings =
@@ -56,9 +67,14 @@ export default async function UnitPage({ params }: { params: Promise<{ id: strin
         workspace={workspace}
         canManage={canManage}
       />
-      {botSettings && <UnitBotSummary settings={botSettings} />}
+      {botSettings && <UnitBotSummary settings={botSettings} prodoctor={prodoctor} />}
       <section className="rounded-xl border border-[var(--navy-06)] bg-white p-6 shadow-[var(--shadow-sm)]">
         <h2 className="mb-4 text-xs font-medium uppercase tracking-wide text-gray-500">Expediente presencial</h2>
+        {prodoctor && (
+          <p className="mb-4 rounded-lg bg-[var(--navy-06)] px-3 py-2 text-xs text-gray-600">
+            Os horários e os dias que a Clara oferece nesta unidade vêm do ProDoctor. O expediente abaixo não é usado enquanto o ProDoctor estiver ligado.
+          </p>
+        )}
         {bookingWindowReady && (
           <BookingWindowSetting workspaceId={workspace.id} initialValue={bookingOpenUntil} canManage={canManage} />
         )}
