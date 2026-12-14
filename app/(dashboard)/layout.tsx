@@ -1,8 +1,14 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
-import { resolveActiveSession, resolveAccountWithoutWorkspace, listMyAccounts } from '@/lib/session/server'
+import {
+  resolveActiveSession,
+  resolveAccountWithoutWorkspace,
+  listMyAccounts,
+  loadMembershipSignature,
+} from '@/lib/session/server'
 import { SessionProvider } from '@/lib/session/session-context'
 import { PostHogIdentify } from '@/components/analytics/PostHogIdentify'
+import { MembershipWatcher } from '@/components/layout/MembershipWatcher'
 import { Sidebar } from '@/components/layout/Sidebar'
 import { Topbar } from '@/components/layout/Topbar'
 import { MobileTabBar } from '@/components/layout/MobileTabBar'
@@ -25,7 +31,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const session = await resolveActiveSession()
   if (!session) redirect((await resolveAccountWithoutWorkspace()) ? '/primeira-unidade' : '/sem-acesso')
 
-  const [{ data: profile }, { data: account }, { data: membership }, accounts] = await Promise.all([
+  const [{ data: profile }, { data: account }, { data: membership }, accounts, membershipSig] = await Promise.all([
     supabase.from('profiles').select('full_name, feedback_prompt_dismissed_at').eq('id', user.id).single(),
     supabase.from('accounts').select('plan').eq('id', session.accountId).single(),
     supabase
@@ -35,6 +41,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       .eq('user_id', session.userId)
       .maybeSingle(),
     listMyAccounts(),
+    loadMembershipSignature(),
   ])
 
   return (
@@ -49,6 +56,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         role: session.role,
       }}
     >
+      <MembershipWatcher signature={membershipSig ?? ''} />
       <PostHogIdentify email={user.email ?? ''} name={profile?.full_name ?? ''} />
       <ActiveConversationProvider>
         <FeedbackProvider

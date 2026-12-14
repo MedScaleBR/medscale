@@ -2,6 +2,7 @@ import { cookies } from 'next/headers'
 import { createClient } from '@/lib/supabase/server'
 import { ALWAYS_ON_MODULES, type ActiveSession, type AccountSummary, type ModuleSlug } from './context'
 import type { MembershipRole } from '@/types/database'
+import { membershipSignature, type MembershipSignatureRow } from './membership-signature'
 
 interface MembershipRow {
   role: 'owner' | 'admin' | 'member'
@@ -141,4 +142,22 @@ export async function listMyAccounts(): Promise<AccountSummary[]> {
   return ((data ?? []) as unknown as Row[])
     .filter((r) => r.account.is_active)
     .map((r) => ({ id: r.account.id, name: r.account.name, role: r.role }))
+}
+
+// Assinatura das memberships do usuário logado (ver membership-signature.ts).
+// Retorna null se não houver usuário.
+export async function loadMembershipSignature(): Promise<string | null> {
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) return null
+
+  const { data } = await supabase
+    .from('memberships')
+    .select('role, module_overrides, workspace_ids, account:accounts(id, is_active, modules, workspaces(id, is_active))')
+    .eq('user_id', user.id)
+    .eq('status', 'active')
+
+  return membershipSignature((data ?? []) as unknown as MembershipSignatureRow[])
 }
