@@ -13,7 +13,11 @@ export async function GET(request: Request) {
       if (!error) {
         return NextResponse.redirect(`${origin}${next}`)
       }
-      console.error('exchangeCodeForSession failed:', error.message)
+      console.error('exchangeCodeForSession failed em /auth/callback:', {
+        message: error.message,
+        code: error.code,
+        status: error.status,
+      })
     } catch (err) {
       // Nunca deixar uma exceção não tratada travar o usuário nesta página —
       // sem isso, um erro aqui (ex: env var do Supabase ausente/errada) faz o
@@ -21,6 +25,14 @@ export async function GET(request: Request) {
       // usuário fica preso em /auth/callback?code=... sem entender o motivo.
       console.error('Erro inesperado em /auth/callback:', err)
     }
+  } else {
+    // Sem `code`: o Supabase redireciona com ?error=...&error_description=...
+    // quando o /verify falha antes (ex: link expirado ou já usado).
+    console.error('/auth/callback chamado sem code:', {
+      error: searchParams.get('error'),
+      error_code: searchParams.get('error_code'),
+      error_description: searchParams.get('error_description'),
+    })
   }
 
   return NextResponse.redirect(`${origin}/login?error=auth_callback_failed`)
