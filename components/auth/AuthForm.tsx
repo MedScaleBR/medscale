@@ -55,13 +55,14 @@ export function AuthForm({ mode, redirectTo = '/dashboard', initialEmail }: Auth
           password,
           options: {
             data: { full_name: fullName },
-            // Se a confirmação de e-mail estiver ativada no projeto, é este
-            // link que o usuário clica no e-mail do Supabase — precisa levar
-            // o destino (ex: /invite/token) senão ele confirma e cai no
-            // dashboard sem nunca ver o convite. Quando confirmação está
-            // desativada, `data.session` já vem preenchido e isto nem entra
+            // O link do e-mail de confirmação é montado pelo template do
+            // Supabase com {{ .SiteURL }}/auth/confirm?token_hash=... (sem
+            // PKCE, funciona em qualquer aparelho). Este valor fica como
+            // {{ .RedirectTo }} do template e como destino de fallback; precisa
+            // estar nas Redirect URLs do projeto. Quando a confirmação está
+            // desativada, `data.session` já vem preenchido e nada disso entra
             // em jogo.
-            emailRedirectTo: `${location.origin}/auth/callback?next=${encodeURIComponent(redirectTo)}`,
+            emailRedirectTo: `${location.origin}${redirectTo}`,
           },
         })
 

@@ -55,9 +55,12 @@ export async function updateSession(request: NextRequest) {
   // pela mesma regra de "precisa estar logado" impedia a sessão de ser
   // criada e devolvia o usuário direto para /login.
   const isAuthCallback = pathname === '/auth/callback'
+  // Confirmação de e-mail via token_hash (verifyOtp) — mesma lógica: o
+  // usuário chega aqui deslogado, e é esta rota que cria a sessão.
+  const isAuthConfirm = pathname === '/auth/confirm'
 
-  // Webhooks da Meta e o callback de OAuth não usam autenticação de sessão
-  if (isWebhook || isAuthCallback) return response
+  // Webhooks da Meta e os callbacks de autenticação não usam sessão
+  if (isWebhook || isAuthCallback || isAuthConfirm) return response
 
   if (!user && !isAuthRoute && !isPublicRoute && !isRoot && !isApiRoute) {
     return NextResponse.redirect(new URL('/login', request.url))
