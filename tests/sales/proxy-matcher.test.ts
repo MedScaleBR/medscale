@@ -10,6 +10,11 @@ describe('matcher do proxy', () => {
       expect(re.test(p), p).toBe(false)
     }
   })
+  it('não intercepta o vídeo e a capa da landing', () => {
+    for (const p of ['/medscale-88s.mp4', '/capa-video.jpg']) {
+      expect(re.test(p), p).toBe(false)
+    }
+  })
   it('continua interceptando as páginas do admin', () => {
     expect(re.test('/admin/conversas')).toBe(true)
   })
