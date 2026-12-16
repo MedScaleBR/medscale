@@ -10,6 +10,7 @@ import type { Database } from '@/types/database'
 import type { BusyBlock } from '@/lib/google/reconcile'
 import { friendlyErrorMessage } from '@/lib/friendly-errors'
 import { AgendaApiError } from './api-error'
+import type { ProdoctorAgendaEventView, ProdoctorSyncInfo } from '@/lib/prodoctor/agenda-view'
 
 type Appointment = Database['public']['Tables']['appointments']['Row']
 
@@ -57,6 +58,8 @@ export function AgendaClient({
   proceduresByWorkspace,
   healthPlans,
   billingInsurers,
+  prodoctorEvents,
+  prodoctorSync,
 }: {
   initialAppointments: Appointment[]
   initialBusyBlocks: BusyBlock[]
@@ -66,6 +69,8 @@ export function AgendaClient({
   proceduresByWorkspace?: Record<string, CatalogProcedureOption[]>
   healthPlans?: string[]
   billingInsurers?: InsurerOption[]
+  prodoctorEvents?: ProdoctorAgendaEventView[]
+  prodoctorSync?: ProdoctorSyncInfo[]
 }) {
   const [appointments, setAppointments] = useState(initialAppointments)
   const [busyBlocks] = useState(initialBusyBlocks)
@@ -181,6 +186,8 @@ export function AgendaClient({
         proceduresByWorkspace={proceduresByWorkspace}
         healthPlans={healthPlans}
         billingInsurers={billingInsurers}
+        prodoctorEvents={prodoctorEvents}
+        prodoctorSync={prodoctorSync}
       />
     </>
   )

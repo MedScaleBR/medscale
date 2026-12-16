@@ -15,6 +15,8 @@ export interface ConnectionBody {
   particularConvenioCodigo?: number | null
   particularConvenioNome?: string | null
   enabled?: boolean
+  /** Mostrar na /agenda as consultas marcadas no ProDoctor. */
+  agendaSyncEnabled?: boolean
 }
 
 export interface InsurerMapItem {
@@ -65,6 +67,10 @@ export function parseConnectionBody(body: unknown): Parsed<ConnectionBody> {
   if (body.enabled !== undefined) {
     if (typeof body.enabled !== 'boolean') return { ok: false, error: 'Valor inválido para ativar.' }
     value.enabled = body.enabled
+  }
+  if (body.agendaSyncEnabled !== undefined) {
+    if (typeof body.agendaSyncEnabled !== 'boolean') return { ok: false, error: 'Valor inválido para a agenda do ProDoctor.' }
+    value.agendaSyncEnabled = body.agendaSyncEnabled
   }
 
   return { ok: true, value }

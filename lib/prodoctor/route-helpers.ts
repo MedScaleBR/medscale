@@ -35,7 +35,36 @@ export interface ConnectionPublicRow {
   last_ok_at: string | null
 }
 
-export function toUnitDto(unit: UnitRow, row: ConnectionPublicRow | null) {
+/** Estado da agenda importada; null = colunas ainda não existem (migration pendente). */
+export interface AgendaSyncRow {
+  agenda_sync_enabled: boolean
+  agenda_synced_at: string | null
+}
+
+/**
+ * agenda_sync_* por unidade, numa consulta à parte: sem a migration da agenda,
+ * o card continua funcionando e só esconde a opção (devolve null).
+ */
+export async function loadAgendaSyncRows(
+  admin: Admin,
+  filter: { accountId: string } | { workspaceId: string },
+): Promise<Map<string, AgendaSyncRow> | null> {
+  let query = admin.from('prodoctor_connections').select('workspace_id, agenda_sync_enabled, agenda_synced_at')
+  query = 'accountId' in filter ? query.eq('account_id', filter.accountId) : query.eq('workspace_id', filter.workspaceId)
+  const { data, error } = await query
+  if (error) return null
+  const rows = (Array.isArray(data) ? data : []) as Partial<AgendaSyncRow & { workspace_id: string }>[]
+  if (rows.some((r) => r.agenda_sync_enabled === undefined)) return null
+  return new Map(
+    (rows as (AgendaSyncRow & { workspace_id: string })[]).map((r) => [
+      r.workspace_id,
+      { agenda_sync_enabled: r.agenda_sync_enabled, agenda_synced_at: r.agenda_synced_at },
+    ]),
+  )
+}
+
+export function toUnitDto(unit: UnitRow, row: ConnectionPublicRow | null, agenda?: Map<string, AgendaSyncRow> | null) {
+  const agendaRow = agenda?.get(unit.id) ?? null
   return {
     workspaceId: unit.id,
     name: unit.name,
@@ -53,6 +82,9 @@ export function toUnitDto(unit: UnitRow, row: ConnectionPublicRow | null) {
     lastError: row?.last_error ?? null,
     lastErrorAt: row?.last_error_at ?? null,
     lastOkAt: row?.last_ok_at ?? null,
+    // null: opção indisponível (migration pendente).
+    agendaSyncEnabled: agenda ? (agendaRow?.agenda_sync_enabled ?? false) : null,
+    agendaSyncedAt: agendaRow?.agenda_synced_at ?? null,
   }
 }
 

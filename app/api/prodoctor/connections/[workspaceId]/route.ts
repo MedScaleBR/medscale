@@ -5,7 +5,7 @@ import { parseConnectionBody } from '@/lib/prodoctor/validate'
 import { invalidateProdoctorSlots } from '@/lib/prodoctor/slots'
 import { invalidateBotConfigCache } from '@/lib/bot/config'
 import {
-  authorizeProdoctorAdmin, CONNECTION_PUBLIC_COLUMNS, loadUnit, toUnitDto, unitNotFound,
+  authorizeProdoctorAdmin, CONNECTION_PUBLIC_COLUMNS, loadAgendaSyncRows, loadUnit, toUnitDto, unitNotFound,
   type ConnectionPublicRow,
 } from '@/lib/prodoctor/route-helpers'
 
@@ -63,6 +63,15 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ work
   } else if (body.particularConvenioNome !== undefined) patch.particular_convenio_nome = body.particularConvenioNome
   if (body.enabled !== undefined) patch.enabled = body.enabled
 
+  // Agenda do ProDoctor na /agenda: só liga com a conexão ligada e completa.
+  // Desligar a opção ou a conexão, ou trocar local/médico, apaga as importadas
+  // (trigger prodoctor_connections_clear_agenda).
+  const agendaBefore = await loadAgendaSyncRows(admin, { workspaceId })
+  if (body.agendaSyncEnabled !== undefined) {
+    if (agendaBefore === null) return bad('A agenda do ProDoctor ainda não está disponível neste ambiente.')
+    patch.agenda_sync_enabled = body.agendaSyncEnabled
+  }
+
   const merged = { ...(existing ?? { enabled: false, local_codigo: null, usuario_codigo: null }), ...patch } as
     ConnectionPublicRow & Record<string, unknown>
 
@@ -73,6 +82,13 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ work
     if (merged.local_codigo == null || merged.usuario_codigo == null) {
       return bad('Escolha o local e o médico do ProDoctor antes de ligar a integração.')
     }
+  }
+  if (body.agendaSyncEnabled === true && !(merged.enabled && merged.local_codigo != null && merged.usuario_codigo != null)) {
+    return bad('Ligue a integração com o ProDoctor antes de mostrar a agenda de lá.')
+  }
+  // Conexão desligada: a opção desliga junto (as importadas saem pelo trigger).
+  if (agendaBefore !== null && merged.enabled === false && (body.agendaSyncEnabled ?? agendaBefore.get(workspaceId)?.agenda_sync_enabled)) {
+    patch.agenda_sync_enabled = false
   }
 
   const { error } = existing
@@ -89,5 +105,6 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ work
 
   const { api_key_enc: _k, api_password_enc: _p, ...safe } = merged as Record<string, unknown>
   void _k; void _p
-  return NextResponse.json(toUnitDto(unit, { ...safe, workspace_id: workspaceId } as unknown as ConnectionPublicRow))
+  const agendaAfter = await loadAgendaSyncRows(admin, { workspaceId })
+  return NextResponse.json(toUnitDto(unit, { ...safe, workspace_id: workspaceId } as unknown as ConnectionPublicRow, agendaAfter))
 }

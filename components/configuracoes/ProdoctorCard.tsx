@@ -32,6 +32,9 @@ export interface ProdoctorUnit {
   lastError: string | null
   lastErrorAt: string | null
   lastOkAt: string | null
+  /** null: opção indisponível (migration da agenda pendente). */
+  agendaSyncEnabled?: boolean | null
+  agendaSyncedAt?: string | null
 }
 
 const NONE = '__none__'
@@ -69,6 +72,8 @@ function UnitPanel({
   const [usuarioCodigo, setUsuarioCodigo] = useState<number | null>(unit.usuarioCodigo)
   const [particular, setParticular] = useState<number | null>(unit.particularConvenioCodigo)
   const [enabled, setEnabled] = useState(unit.enabled)
+  const agendaAvailable = unit.agendaSyncEnabled != null
+  const [agendaSync, setAgendaSync] = useState(unit.agendaSyncEnabled === true)
   const [busy, setBusy] = useState<'test' | 'save' | 'catalog' | null>(null)
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -266,6 +271,10 @@ function UnitPanel({
         particularConvenioCodigo: particular,
         particularConvenioNome: nameOf(withCurrent(convenios, particular, unit.particularConvenioNome), particular),
         enabled: external ? false : enabled && localCodigo !== null && usuarioCodigo !== null,
+        // Só com a integração ligada; desligar a opção apaga as importadas.
+        ...(agendaAvailable
+          ? { agendaSyncEnabled: !external && enabled && localCodigo !== null && usuarioCodigo !== null && agendaSync }
+          : {}),
       })
       // Conexão salva: reflete já na tela, mesmo que o mapeamento falhe abaixo.
       setApiKey('')
@@ -453,6 +462,24 @@ function UnitPanel({
           <Switch checked={enabled && canEnable} onCheckedChange={setEnabled} disabled={!canEnable || busy !== null || credsDirty} />
           <span className="text-sm text-gray-700">Usar o ProDoctor nesta unidade</span>
           {!canEnable && <span className="text-xs text-gray-400">Escolha o local e o médico para ligar.</span>}
+        </div>
+      )}
+
+      {!external && agendaAvailable && (
+        <div className="space-y-1">
+          <div className="flex items-center gap-3">
+            <Switch
+              checked={agendaSync && enabled && canEnable}
+              onCheckedChange={setAgendaSync}
+              disabled={!enabled || !canEnable || busy !== null || credsDirty}
+            />
+            <span className="text-sm text-gray-700">Mostrar na agenda as consultas marcadas no ProDoctor</span>
+          </div>
+          <p className="text-xs text-gray-400">
+            Só para consulta: aparecem na /agenda, sem lembrete, cobrança ou cadastro de paciente. Desligar remove as importadas.
+            {unit.agendaSyncEnabled && unit.agendaSyncedAt &&
+              ` Última atualização: ${new Date(unit.agendaSyncedAt).toLocaleString('pt-BR')}.`}
+          </p>
         </div>
       )}
 

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
-  authorizeProdoctorAdmin, CONNECTION_PUBLIC_COLUMNS, toUnitDto, UNIT_COLUMNS,
+  authorizeProdoctorAdmin, CONNECTION_PUBLIC_COLUMNS, loadAgendaSyncRows, toUnitDto, UNIT_COLUMNS,
   type ConnectionPublicRow, type UnitRow,
 } from '@/lib/prodoctor/route-helpers'
 
@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   if ('error' in auth) return auth.error
   const { session, admin } = auth
 
-  const [{ data: units }, { data: rows }] = await Promise.all([
+  const [{ data: units }, { data: rows }, agenda] = await Promise.all([
     admin
       .from('workspaces')
       .select(UNIT_COLUMNS)
@@ -22,10 +22,11 @@ export async function GET(req: NextRequest) {
       .from('prodoctor_connections')
       .select(CONNECTION_PUBLIC_COLUMNS)
       .eq('account_id', session.accountId),
+    loadAgendaSyncRows(admin, { accountId: session.accountId }),
   ])
 
   const byWorkspace = new Map(((rows ?? []) as ConnectionPublicRow[]).map((r) => [r.workspace_id, r]))
   return NextResponse.json({
-    units: ((units ?? []) as UnitRow[]).map((u) => toUnitDto(u, byWorkspace.get(u.id) ?? null)),
+    units: ((units ?? []) as UnitRow[]).map((u) => toUnitDto(u, byWorkspace.get(u.id) ?? null, agenda)),
   })
 }

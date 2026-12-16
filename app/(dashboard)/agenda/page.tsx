@@ -39,6 +39,33 @@ export default async function AgendaPage() {
     : { data: [], error: null }
   const prodoctorIds = new Set(prodoctorError ? [] : (prodoctorRows ?? []).map((r) => r.workspace_id))
 
+  // Agenda importada do ProDoctor (só leitura). Hora da última atualização pelo
+  // service role, só das unidades visíveis com a opção ligada; os eventos pelo
+  // client autenticado (RLS: só unidades que a pessoa enxerga). Migration
+  // pendente = nada aparece.
+  const { data: syncRows, error: syncError } = prodoctorIds.size
+    ? await createAdminClient()
+        .from('prodoctor_connections')
+        .select('workspace_id, agenda_synced_at')
+        .in('workspace_id', [...prodoctorIds])
+        .eq('enabled', true)
+        .eq('agenda_sync_enabled', true)
+    : { data: [], error: null }
+  const prodoctorSync = (syncError ? [] : (syncRows ?? [])).map((r) => ({
+    workspaceId: r.workspace_id,
+    syncedAt: r.agenda_synced_at,
+  }))
+  const { data: eventRows, error: eventsError } = prodoctorSync.length
+    ? await supabase
+        .from('prodoctor_agenda_events')
+        .select('id, workspace_id, starts_at, paciente_codigo, paciente_nome')
+        .in('workspace_id', prodoctorSync.map((u) => u.workspaceId))
+        .gte('starts_at', from.toISOString())
+        .lte('starts_at', to.toISOString())
+        .order('starts_at')
+    : { data: [], error: null }
+  const prodoctorEvents = eventsError ? [] : (eventRows ?? [])
+
   // Catálogo de procedimentos para o seletor do modal — por unidade (o preço
   // pode variar entre unidades). Só quando o ciclo de receita está ativo.
   const proceduresByWorkspace: Record<string, { id: string; name: string; default_price: number }[]> = {}
@@ -105,6 +132,8 @@ export default async function AgendaPage() {
         proceduresByWorkspace={proceduresByWorkspace}
         healthPlans={healthPlans}
         billingInsurers={billingInsurers}
+        prodoctorEvents={prodoctorEvents}
+        prodoctorSync={prodoctorSync}
       />
     </div>
   )

@@ -12,6 +12,19 @@ export const PENDING_EVENT_STYLE: CSSProperties = {
   borderRadius: 6,
 }
 
+// Consulta importada do ProDoctor (só leitura): fundo claro com a borda da
+// unidade, para se distinguir das consultas da MedScale.
+export function prodoctorEventStyle(opts: { unitColor?: string }): CSSProperties {
+  const accent = opts.unitColor ?? 'var(--navy)'
+  return {
+    backgroundColor: '#f8fafc',
+    color: '#334155',
+    border: `1px solid ${accent}`,
+    borderLeft: `4px solid ${accent}`,
+    borderRadius: 6,
+  }
+}
+
 export function appointmentEventStyle(
   a: { status: AppointmentStatus; source: AppointmentSource; workspace_id: string | null },
   opts: { multiUnit: boolean; unitColor?: string }

@@ -289,3 +289,70 @@ describe('insurer-map', () => {
     expect(mock.callsTo('prodoctor_insurer_map', 'upsert')).toHaveLength(0)
   })
 })
+
+describe('agenda do ProDoctor na /agenda (opção da unidade)', () => {
+  // A leitura de agenda_sync_* é uma consulta à parte, que devolve lista.
+  function setupAgenda(conn: Record<string, unknown>, agenda: unknown) {
+    mock = createSupabaseMock({
+      workspaces: { select: { data: WS, error: null } },
+      prodoctor_connections: {
+        select: (call) =>
+          call.filters.some((f) => f[0] === 'select' && String(f[1]).includes('agenda_sync_enabled'))
+            ? (agenda as { data: unknown; error: unknown })
+            : { data: conn, error: null },
+        update: { data: null, error: null },
+      },
+    })
+    g.admin = mock
+  }
+  const ON = () => savedRow({ enabled: true, local_codigo: 3, usuario_codigo: 7 })
+
+  it('liga com a conexão ligada e completa', async () => {
+    setupAgenda(ON(), { data: [{ workspace_id: 'w1', agenda_sync_enabled: false, agenda_synced_at: null }], error: null })
+    const res = await putConnection(json('/x', 'PUT', { agendaSyncEnabled: true }), params())
+    expect(res.status).toBe(200)
+    expect((mock.callsTo('prodoctor_connections', 'update')[0].payload as Record<string, unknown>).agenda_sync_enabled).toBe(true)
+  })
+
+  it('recusa ligar com a conexão desligada', async () => {
+    setupAgenda(savedRow({ local_codigo: 3, usuario_codigo: 7 }), { data: [{ workspace_id: 'w1', agenda_sync_enabled: false, agenda_synced_at: null }], error: null })
+    const res = await putConnection(json('/x', 'PUT', { agendaSyncEnabled: true }), params())
+    expect(res.status).toBe(400)
+    expect(mock.callsTo('prodoctor_connections', 'update')).toHaveLength(0)
+  })
+
+  it('desligar a conexão desliga a opção junto', async () => {
+    setupAgenda(ON(), { data: [{ workspace_id: 'w1', agenda_sync_enabled: true, agenda_synced_at: null }], error: null })
+    const res = await putConnection(json('/x', 'PUT', { enabled: false }), params())
+    expect(res.status).toBe(200)
+    const p = mock.callsTo('prodoctor_connections', 'update')[0].payload as Record<string, unknown>
+    expect(p).toMatchObject({ enabled: false, agenda_sync_enabled: false })
+  })
+
+  it('sem a migration: o card funciona e a opção vem indisponível (null)', async () => {
+    mock = createSupabaseMock({
+      workspaces: { select: { data: [WS], error: null } },
+      prodoctor_connections: {
+        select: (call) =>
+          call.filters.some((f) => f[0] === 'select' && String(f[1]).includes('agenda_sync_enabled'))
+            ? { data: null, error: { code: '42703', message: 'column does not exist' } }
+            : { data: [ON()], error: null },
+      },
+    })
+    g.admin = mock
+    const body = await (await getConnections(json('/api/prodoctor/connections', 'GET'))).json()
+    expect(body.units[0]).toMatchObject({ enabled: true, agendaSyncEnabled: null })
+  })
+
+  it('sem a migration: ligar a opção é recusado', async () => {
+    setupAgenda(ON(), { data: null, error: { code: '42703', message: 'column does not exist' } })
+    const res = await putConnection(json('/x', 'PUT', { agendaSyncEnabled: true }), params())
+    expect(res.status).toBe(400)
+  })
+
+  it('valor que não é booleano é recusado', async () => {
+    setupAgenda(ON(), { data: [], error: null })
+    const res = await putConnection(json('/x', 'PUT', { agendaSyncEnabled: 'sim' }), params())
+    expect(res.status).toBe(400)
+  })
+})
