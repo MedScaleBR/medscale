@@ -20,7 +20,7 @@ export async function POST(req: NextRequest) {
 
   const { data: transcription } = await supabase
     .from('transcriptions')
-    .select('transcript_text, retry_count, workspace_id, account_id, recorded_by, patient_id, patient_name')
+    .select('transcript_text, duration_seconds, retry_count, workspace_id, account_id, recorded_by, patient_id, patient_name')
     .eq('id', transcription_id)
     .single()
 
@@ -35,6 +35,7 @@ export async function POST(req: NextRequest) {
       accountId: transcription.account_id,
       workspaceId: transcription.workspace_id,
       transcriptionId: transcription_id,
+      durationSeconds: transcription.duration_seconds,
     })
 
     await supabase

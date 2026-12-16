@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { parseProfessionalFields } from '@/lib/billing/validation'
+import { parseDoctorKeywords } from '@/lib/transcriptions/keywords'
 import type { Database } from '@/types/database'
 
 type ProfileUpdate = Database['public']['Tables']['profiles']['Update']
@@ -58,6 +59,14 @@ export async function PATCH(req: NextRequest) {
   const professional = parseProfessionalFields(body)
   if (!professional.ok) return NextResponse.json({ error: professional.error }, { status: 400 })
   Object.assign(update, professional.value)
+
+  // Vocabulário da transcrição (lib/transcriptions/keywords). A OpenAI recusa
+  // o pedido inteiro por um termo malformado, então limpa aqui também.
+  if ('transcription_keywords' in body) {
+    const keywords = parseDoctorKeywords(body.transcription_keywords)
+    if (!keywords.ok) return NextResponse.json({ error: keywords.error }, { status: 400 })
+    update.transcription_keywords = keywords.value
+  }
 
   const { data, error } = await supabase.from('profiles').update(update).eq('id', user.id).select().single()
 

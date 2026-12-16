@@ -93,6 +93,7 @@ export default async function ConfiguracoesPage({
           phone: profile?.phone ?? null,
           crm_uf: profile?.crm_uf ?? null,
           cbo_code: profile?.cbo_code ?? null,
+          transcription_keywords: profile?.transcription_keywords ?? [],
         }}
         workspace={{
           whatsappNumber: botConfig?.whatsapp_number ?? null,
@@ -126,6 +127,7 @@ export default async function ConfiguracoesPage({
         canManageIntegrations={session.role === 'owner' || session.role === 'admin'}
         showRevenueCycle={session.userModules.includes('revenue_cycle')}
         showBilling={session.accountModules.includes('billing')}
+        showTranscriptions={session.userModules.includes('transcriptions')}
       />
     </div>
   )

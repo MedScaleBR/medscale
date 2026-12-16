@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { validateSOAPRecord, type SOAPRecord } from './types'
 import { SILENT_GAP_MARKER } from './silence'
+import { hasLowSpeechDensity, hasTranscriptLoop } from './transcript-quality'
 import { detectInjectionAttempt } from '@/lib/bot/security'
 import { recordClaudeCost, type CostContext } from '@/lib/costs/record'
 
@@ -68,6 +69,14 @@ const INJECTION_ALERT =
 const SILENT_GAP_ALERT =
   '⚠️ Parte da gravação ficou sem áudio (microfone mudo ou desligado). O prontuário pode estar incompleto. Revise antes de assinar.'
 
+// Ver lib/transcriptions/transcript-quality. O loop só chega aqui quando a nova
+// tentativa da etapa de transcrição também falhou.
+const LOOP_ALERT =
+  '⚠️ A transcrição repetiu o mesmo trecho várias vezes e pode faltar parte da consulta. Ouça o áudio antes de assinar.'
+
+const LOW_SPEECH_ALERT =
+  '⚠️ Pouca fala captada para a duração da gravação. O microfone pode ter ficado mudo em parte da consulta. Ouça o áudio antes de assinar.'
+
 // Remove um possível fence de markdown (```json ... ```) em volta do JSON —
 // o system prompt já instrui o Claude a nunca fazer isso, mas na prática o
 // modelo ocasionalmente embrulha a resposta mesmo assim.
@@ -79,7 +88,7 @@ function stripMarkdownFence(text: string): string {
 
 export async function generateSOAP(
   transcriptText: string,
-  costCtx: CostContext & { transcriptionId: string }
+  costCtx: CostContext & { transcriptionId: string; durationSeconds?: number | null }
 ): Promise<SOAPRecord> {
   const message = await anthropic.messages.create({
     model: MODEL,
@@ -139,6 +148,8 @@ export async function generateSOAP(
     // camada só melhora a revisão, aparecendo onde ele já olha.
     const alertas = [...record.alertas]
     if (transcriptText.includes(SILENT_GAP_MARKER)) alertas.unshift(SILENT_GAP_ALERT)
+    else if (hasLowSpeechDensity(transcriptText, costCtx.durationSeconds)) alertas.unshift(LOW_SPEECH_ALERT)
+    if (hasTranscriptLoop(transcriptText)) alertas.unshift(LOOP_ALERT)
     if (detectInjectionAttempt(transcriptText)) alertas.push(INJECTION_ALERT)
     return alertas.length === record.alertas.length ? record : { ...record, alertas }
   } catch (err) {

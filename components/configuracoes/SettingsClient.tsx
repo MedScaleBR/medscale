@@ -12,6 +12,7 @@ import { BRAZIL_UFS } from '@/lib/billing/constants'
 import { GoogleConnectButton } from './GoogleConnectButton'
 import { MetaIntegrationsCard } from './MetaIntegrationsCard'
 import { ProdoctorCard } from './ProdoctorCard'
+import { TranscriptionVocabularyCard } from './TranscriptionVocabularyCard'
 import { WorkspaceCalendarMap, type WorkspaceCalendarRow } from './WorkspaceCalendarMap'
 import type { AdAccountMapRow } from './AdAccountMap'
 import { friendlyErrorMessage } from '@/lib/friendly-errors'
@@ -24,6 +25,7 @@ interface SettingsClientProps {
     crm_uf: string | null
     cbo_code: string | null
     phone: string | null
+    transcription_keywords: string[]
   }
   workspace: {
     whatsappNumber: string | null
@@ -49,6 +51,8 @@ interface SettingsClientProps {
   showRevenueCycle: boolean
   /** Módulo "billing" ativo — mostra UF/CBO no perfil e o atalho de Convênios. */
   showBilling: boolean
+  /** Módulo de transcrições liberado para o usuário — mostra o vocabulário. */
+  showTranscriptions: boolean
 }
 
 export function SettingsClient({
@@ -66,6 +70,7 @@ export function SettingsClient({
   canManageIntegrations,
   showRevenueCycle,
   showBilling,
+  showTranscriptions,
 }: SettingsClientProps) {
   const [form, setForm] = useState({
     full_name: initialProfile.full_name ?? '',
@@ -171,6 +176,13 @@ export function SettingsClient({
           {error && <span className="text-xs text-red-600">{friendlyErrorMessage(error, "Não foi possível salvar esta alteração. Tente novamente.")}</span>}
         </div>
       </div>
+
+      {showTranscriptions && (
+        <TranscriptionVocabularyCard
+          initialKeywords={initialProfile.transcription_keywords}
+          specialty={form.specialty}
+        />
+      )}
 
       {canManageIntegrations && (
       <>

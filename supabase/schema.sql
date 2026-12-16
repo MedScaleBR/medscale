@@ -252,6 +252,8 @@ create table public.profiles (
   crm_uf            text check (crm_uf is null or crm_uf ~ '^[A-Z]{2}$'), -- UF do conselho (TISS)
   cbo_code          text,                             -- CBO-S do profissional (TISS)
   specialty         text,
+  -- Vocabulário próprio para a transcrição da consulta (lib/transcriptions/keywords).
+  transcription_keywords text[] not null default '{}',
   last_workspace_id uuid references public.workspaces(id) on delete set null,
   -- Última interação com o balão de feedback (envio OU "agora não"). O
   -- default now() faz o relógio de FEEDBACK_PROMPT_INTERVAL_DAYS começar no

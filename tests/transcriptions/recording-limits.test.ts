@@ -1,9 +1,17 @@
 import { describe, it, expect } from 'vitest'
 import {
   MAX_RECORDING_SECONDS,
+  RECORDING_BITS_PER_SECOND,
   WARNING_BEFORE_SECONDS,
   getRecordingLimitState,
 } from '@/lib/transcriptions/recording-limits'
+
+describe('RECORDING_BITS_PER_SECOND', () => {
+  it('gravação no teto de duração cabe no limite de 25 MB da OpenAI, com folga', () => {
+    const maxBytes = (RECORDING_BITS_PER_SECOND / 8) * MAX_RECORDING_SECONDS
+    expect(maxBytes).toBeLessThan(25_000_000 / 2)
+  })
+})
 
 describe('getRecordingLimitState', () => {
   it('30 min de teto e aviso 2 min antes', () => {

@@ -6,7 +6,7 @@
 
 ## Visão geral
 
-O médico grava o áudio da consulta pelo navegador, o áudio é transcrito pelo Whisper (OpenAI) e
+O médico grava o áudio da consulta pelo navegador, o áudio é transcrito pela OpenAI (`gpt-transcribe`) e
 o Claude gera um prontuário estruturado no formato **SOAP** (Subjetivo / Objetivo / Avaliação /
 Plano) a partir da transcrição. O médico revisa, edita o que quiser e assina — só depois de
 assinado o prontuário é considerado final.
@@ -29,8 +29,8 @@ pending → transcribing → transcribed → generating → draft_ready → sign
 
 | Status | O que significa | Quem está de olho |
 |---|---|---|
-| `pending` | Áudio já está no Storage, na fila para o Whisper | `POST /api/transcriptions/process` |
-| `transcribing` | Whisper processando o áudio | idem |
+| `pending` | Áudio já está no Storage, na fila para a transcrição | `POST /api/transcriptions/process` |
+| `transcribing` | OpenAI processando o áudio | idem |
 | `transcribed` | Texto pronto, aguardando o Claude começar | `POST /api/transcriptions/generate-record` |
 | `generating` | Claude gerando o SOAP | idem |
 | `draft_ready` | Prontuário rascunho pronto, esperando revisão do médico | UI (`/transcricoes/[id]`) |
@@ -68,8 +68,9 @@ separado** neste projeto — tudo roda em rotas de API do Next.js chamadas por H
       sessão atual, como defesa extra contra um client adulterado.
 4. **Transcrição** — `POST /api/transcriptions/process` (chamada só via `pg_net`, autenticada
    com `CRON_SECRET`, nunca pelo browser): gera uma signed URL de 1h para o áudio, chama
-   `transcribeAudio()` (`lib/transcriptions/whisper.ts`, Whisper via OpenAI SDK), salva
-   `transcript_text`, e dispara a geração do prontuário.
+   `transcribeAudio()` (`lib/transcriptions/whisper.ts`, `gpt-transcribe` via OpenAI SDK; refaz uma vez se o texto vier em loop), salva
+   `transcript_text`, e dispara a geração do prontuário. Junto com o áudio vai um vocabulário
+   médico (veja "Vocabulário da transcrição" abaixo).
 5. **Geração do SOAP** — `POST /api/transcriptions/generate-record` (mesma autenticação):
    chama `generateSOAP()` (`lib/transcriptions/generate-soap.ts`, Claude Sonnet 4.5 via
    `@anthropic-ai/sdk`), que responde só um JSON (sem markdown) no formato `SOAPRecord` definido
@@ -119,6 +120,31 @@ instalações novas):
 - `source` — `'system'` (gravado pelo painel) ou `'whatsapp'` (reservado para um fluxo futuro de
   envio de áudio pelo próprio WhatsApp; não implementado ainda).
 
+## Vocabulário da transcrição
+
+`lib/transcriptions/keywords.ts` monta até 300 termos que vão no campo `keywords` do
+`gpt-transcribe`, nesta ordem (a primeira vence quando o termo se repete):
+
+1. **Histórico do paciente** — remédios em uso, prescrição, diagnósticos e exames pedidos dos 10
+   prontuários assinados mais recentes do mesmo paciente na mesma account
+   (`medical_record_final`). Paciente sem cadastro (só nome) não tem histórico.
+2. **Termos do médico** — `profiles.transcription_keywords` de quem gravou, editados no cartão
+   "Vocabulário da transcrição" em Configurações (até 100 termos de até 60 caracteres;
+   migration `supabase/migration_transcription_keywords.sql`).
+3. **Especialidade** — lista própria quando `profiles.specialty` (texto livre) bate com uma das
+   especialidades conhecidas (`matchSpecialties`).
+4. **Lista geral** — remédios mais receitados, exames e termos clínicos.
+
+Por que a ordem importa: em áudio sintético ruim, só com a lista geral a OpenAI trocou
+"rivaroxabana" por "varfarina" (as duas estão na lista); com o histórico do paciente no começo,
+acertou. Sem lista, acertou 17–20 de 26 termos; com a lista certa, 26 de 26. A lista não fez
+aparecer termo que não foi dito, e até 440 termos não deixou a resposta mais lenta.
+
+Nunca derruba a consulta: se a busca do vocabulário falhar, vai só a lista geral; se a OpenAI
+recusar o pedido por causa de um termo (400), `transcribeAudio()` transcreve de novo sem lista.
+`<`, `>` e quebras de linha são retirados dos termos porque a OpenAI recusa o pedido inteiro
+com eles.
+
 ## Segurança e permissões
 
 - **RLS** idêntico ao padrão do resto do produto: `workspace_id = any(my_workspace_ids())`.
@@ -149,7 +175,8 @@ public.transcriptions;` em `supabase/transcriptions.sql`).
 ```
 lib/transcriptions/
   types.ts            tipos SOAPRecord e Transcription
-  whisper.ts           transcribeAudio() — chama a API do Whisper
+  whisper.ts           transcribeAudio() — chama a API de transcrição da OpenAI
+  keywords.ts           vocabulário médico mandado junto com o áudio
   generate-soap.ts      generateSOAP() — chama o Claude, parseia o JSON
   notify-error.ts        notifyTranscriptionFailed() — avisa o médico quando o status vira error
   transcription-toast.ts  shouldShowTranscriptionErrorToast() — decisão pura do toast
@@ -157,7 +184,7 @@ lib/transcriptions/
 app/api/transcriptions/
   upload-url/route.ts            emite a signed upload URL (sessão de usuário)
   route.ts                       cria a linha após o upload direto + dispara o pipeline (sessão de usuário)
-  process/route.ts               Whisper (CRON_SECRET)
+  process/route.ts               transcrição (CRON_SECRET)
   generate-record/route.ts       Claude/SOAP (CRON_SECRET)
   [id]/sign/route.ts             assinatura (sessão de usuário)
   [id]/retry/route.ts            reprocessar após erro (sessão de usuário)

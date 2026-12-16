@@ -72,8 +72,8 @@ describe('whisperCostUsd', () => {
   })
 
   it('cobra pelo preço do modelo, com whisper-1 como padrão para modelo desconhecido', () => {
-    expect(whisperCostUsd(60, 'gpt-4o-mini-transcribe')).toBeCloseTo(0.003, 10)
     expect(whisperCostUsd(60, 'whisper-1')).toBeCloseTo(0.006, 10)
+    expect(whisperCostUsd(60, 'gpt-transcribe')).toBeCloseTo(0.0045, 10)
     expect(whisperCostUsd(60, 'modelo-novo')).toBeCloseTo(0.006, 10)
   })
 

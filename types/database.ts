@@ -417,6 +417,7 @@ export interface Database {
           crm_uf: string | null
           cbo_code: string | null
           specialty: string | null
+          transcription_keywords: string[]
           last_workspace_id: string | null
           feedback_prompt_dismissed_at: string | null
           created_at: string

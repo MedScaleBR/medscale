@@ -5,10 +5,11 @@ import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { ConsentDialog } from './ConsentDialog'
-import { Mic, MicOff, Square, Loader2 } from 'lucide-react'
+import { Mic, MicOff, RotateCcw, Square, Loader2 } from 'lucide-react'
 import { useAnalyticsBase } from '@/lib/session/session-context'
 import { trackRecordingStarted, trackRecordingUploaded } from '@/lib/analytics/posthog'
-import { getRecordingLimitState } from '@/lib/transcriptions/recording-limits'
+import { getRecordingLimitState, RECORDING_BITS_PER_SECOND } from '@/lib/transcriptions/recording-limits'
+import { sendRecording, type PendingRecording } from '@/lib/transcriptions/send-recording'
 import {
   getMicAlert,
   levelForMeter,
@@ -28,7 +29,9 @@ type RecordingButtonProps = {
   onComplete?: (transcriptionId: string) => void
 }
 
-type RecordingState = 'idle' | 'recording' | 'uploading'
+// 'failed': a gravação terminou mas não chegou ao servidor. Continua na memória
+// para reenviar.
+type RecordingState = 'idle' | 'recording' | 'uploading' | 'failed'
 
 function pickMimeType() {
   const candidates = [
@@ -71,6 +74,7 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const chunksRef = useRef<Blob[]>([])
+  const pendingRef = useRef<PendingRecording | null>(null)
   const startedAtRef = useRef<number>(0)
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const autoStopTriggeredRef = useRef(false)
@@ -99,6 +103,17 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
       streamRef.current?.getTracks().forEach((t) => t.stop())
     }
   }, [])
+
+  // Até chegar ao servidor, a gravação só existe nesta aba: fechar ou recarregar
+  // perde a consulta, então o navegador pede confirmação antes.
+  useEffect(() => {
+    if (state === 'idle') return
+    function onBeforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault()
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [state])
 
   // O navegador solta o Wake Lock sozinho quando a aba sai de vista; ao
   // voltar, pede de novo e acorda o AudioContext, que alguns aparelhos suspendem.
@@ -216,7 +231,10 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
       streamRef.current = stream
 
       const mimeType = pickMimeType()
-      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : {})
+      const recorder = new MediaRecorder(stream, {
+        audioBitsPerSecond: RECORDING_BITS_PER_SECOND,
+        ...(mimeType ? { mimeType } : {}),
+      })
       chunksRef.current = []
 
       recorder.ondataavailable = (e) => {
@@ -278,67 +296,56 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
     setMicAlert(null)
     setMeterAvailable(false)
 
+    pendingRef.current = {
+      blob: new Blob(chunksRef.current, { type: recorder.mimeType }),
+      durationSeconds,
+    }
+    await submitPending()
+  }
+
+  // Envia (ou reenvia) a gravação guardada. Se falhar, ela continua em
+  // pendingRef para o médico tentar de novo.
+  async function submitPending() {
+    const pending = pendingRef.current
+    if (!pending) return
+    setError(null)
     setState('uploading')
 
-    const blob = new Blob(chunksRef.current, { type: recorder.mimeType })
-
     try {
-      // 1. Pede uma signed upload URL pro nosso backend (valida sessão +
-      // módulo, mas não recebe o arquivo — só metadados).
-      const urlRes = await fetch('/api/transcriptions/upload-url', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ appointment_id: appointmentId ?? null, content_type: blob.type }),
-      })
-      if (!urlRes.ok) {
-        const body = await urlRes.json().catch(() => ({}))
-        throw new Error(body.error ?? 'Falha ao preparar o upload')
-      }
-      const { path, token } = await urlRes.json()
-
-      // 2. Sobe o áudio direto pro Supabase Storage — o Blob nunca passa
-      // pelo corpo de uma rota do Next.js, então gravações longas não
-      // esbarram no limite de corpo de funções serverless da Vercel.
-      const supabase = createClient()
-      const { error: uploadError } = await supabase.storage
-        .from('recordings')
-        .uploadToSignedUrl(path, token, blob, { contentType: blob.type })
-      if (uploadError) throw new Error(uploadError.message)
-
-      // 3. Cria o registro da transcrição referenciando o áudio já
-      // enviado, e dispara o pipeline.
-      const finalizeRes = await fetch('/api/transcriptions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          audio_path: path,
-          appointment_id: appointmentId ?? null,
-          patient_id: patientId ?? null,
-          patient_name: patientName,
-          unit_name: unitName,
-          consent_confirmed: true,
-          duration_seconds: durationSeconds,
-        }),
-      })
-      if (!finalizeRes.ok) {
-        const body = await finalizeRes.json().catch(() => ({}))
-        throw new Error(body.error ?? 'Falha ao registrar a transcrição')
-      }
-      const { id } = await finalizeRes.json()
+      const id = await sendRecording(
+        pending,
+        { appointmentId, patientId, patientName, unitName },
+        async (path, token, blob) => {
+          const { error: uploadError } = await createClient()
+            .storage.from('recordings')
+            .uploadToSignedUrl(path, token, blob, { contentType: blob.type })
+          if (uploadError) throw new Error(uploadError.message)
+        }
+      )
 
       trackRecordingUploaded({
         ...analyticsBase,
-        duration_seconds: durationSeconds,
-        file_size_mb: blob.size / 1_000_000,
+        duration_seconds: pending.durationSeconds,
+        file_size_mb: pending.blob.size / 1_000_000,
       })
 
+      pendingRef.current = null
+      chunksRef.current = []
       setState('idle')
       onComplete?.(id)
       router.push(`/transcricoes/${id}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao enviar a gravação')
-      setState('idle')
+      setState('failed')
     }
+  }
+
+  function discardPending() {
+    if (!window.confirm('Descartar esta gravação? O áudio da consulta será perdido.')) return
+    pendingRef.current = null
+    chunksRef.current = []
+    setError(null)
+    setState('idle')
   }
 
   if (!isSupported) {
@@ -402,6 +409,29 @@ export function RecordingButton({ appointmentId, patientId, patientName, unitNam
             Encerra automaticamente em {formatDuration(limit.secondsUntilStop)}
           </p>
         )}
+      </div>
+    )
+  }
+
+  if (state === 'failed') {
+    return (
+      <div className="flex flex-col items-end gap-1.5">
+        <p role="alert" className="max-w-sm text-xs text-red-600">
+          {friendlyErrorMessage(error, 'Não foi possível enviar a gravação. Confira sua conexão e tente novamente.')}{' '}
+          A gravação continua salva nesta tela: não feche nem recarregue a página.
+        </p>
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" onClick={discardPending}>
+            Descartar
+          </Button>
+          <Button
+            onClick={submitPending}
+            className="gap-2 bg-[var(--cyan)] text-[var(--navy-dark)] hover:bg-[var(--cyan-dark)]"
+          >
+            <RotateCcw className="h-4 w-4" />
+            Enviar novamente
+          </Button>
+        </div>
       </div>
     )
   }
