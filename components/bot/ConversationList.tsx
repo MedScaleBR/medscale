@@ -26,6 +26,8 @@ export interface ConversationListItem {
   id: string
   // Unidade da conversa. null = a Clara ainda não confirmou qual.
   unit_name: string | null
+  // Id da mesma unidade (agendar pela conversa marca nela). Ausente/null = unidade ativa.
+  workspace_id?: string | null
   patient_phone: string
   // Nome gravado no paciente ('Paciente' enquanto a Clara não souber o real).
   patient_name: string | null

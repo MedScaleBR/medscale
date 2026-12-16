@@ -42,6 +42,8 @@ export interface DetailMessage {
 
 interface ConversationDetailProps {
   conversationId: string
+  /** Unidade da conversa: horários e consulta marcados nela. null = unidade ativa. */
+  workspaceId?: string | null
   patientPhone: string
   patientName: string | null
   patientWhatsAppName: string | null
@@ -113,6 +115,7 @@ function statusInfo(status: ConversationStatus, botPaused: boolean, archived: bo
 
 export function ConversationDetail({
   conversationId,
+  workspaceId,
   patientPhone,
   patientName,
   patientWhatsAppName,
@@ -444,6 +447,7 @@ export function ConversationDetail({
         patientName={patientName ?? formatBrazilianPhone(patientPhone)}
         patientPhone={patientPhone}
         patientId={patientId}
+        workspaceId={workspaceId ?? null}
         onScheduled={onScheduled}
       />
     </div>

@@ -417,6 +417,7 @@ export interface Database {
           crm_uf: string | null
           cbo_code: string | null
           specialty: string | null
+          transcription_keywords: string[]
           last_workspace_id: string | null
           feedback_prompt_dismissed_at: string | null
           created_at: string
@@ -1338,6 +1339,9 @@ export interface Database {
           last_error: string | null
           last_error_at: string | null
           last_ok_at: string | null
+          agenda_sync_enabled: boolean
+          agenda_sync_started_at: string | null
+          agenda_synced_at: string | null
           created_at: string
           updated_at: string
           updated_by: string | null
@@ -1351,6 +1355,38 @@ export interface Database {
         Relationships: [
           {
             foreignKeyName: 'prodoctor_connections_workspace_id_fkey'
+            columns: ['workspace_id']
+            referencedRelation: 'workspaces'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      prodoctor_agenda_events: {
+        Row: {
+          id: string
+          workspace_id: string
+          account_id: string
+          local_codigo: number
+          usuario_codigo: number
+          starts_at: string
+          paciente_codigo: number | null
+          paciente_nome: string
+          paciente_chave: string
+          first_seen_at: string
+          last_seen_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['prodoctor_agenda_events']['Row']> & {
+          workspace_id: string
+          local_codigo: number
+          usuario_codigo: number
+          starts_at: string
+          paciente_nome: string
+          paciente_chave: string
+        }
+        Update: Partial<Database['public']['Tables']['prodoctor_agenda_events']['Row']>
+        Relationships: [
+          {
+            foreignKeyName: 'prodoctor_agenda_events_workspace_id_fkey'
             columns: ['workspace_id']
             referencedRelation: 'workspaces'
             referencedColumns: ['id']

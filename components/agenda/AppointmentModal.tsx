@@ -28,6 +28,9 @@ import type { InsurerOption } from '@/components/billing/PatientInsurances'
 import type { AppointmentType, AppointmentStatus, BillingType } from '@/types/database'
 import { UNDEFINED_TYPE_LABEL } from '@/lib/appointment-type'
 import { PRODOCTOR_READONLY_ERROR } from '@/lib/prodoctor/readonly'
+import { friendlyErrorMessage } from '@/lib/friendly-errors'
+import { ProdoctorSlotPicker } from './ProdoctorSlotPicker'
+import { AgendaApiError, saoPauloDay } from './api-error'
 
 const UNDEFINED_TYPE_VALUE = 'nao_definido'
 
@@ -60,8 +63,12 @@ export interface AppointmentFormValues {
    */
   billing_type?: BillingType | null
   billing?: AppointmentBillingValues | null
-  /** Consulta espelhada do ProDoctor: paciente, horário e status só mudam lá. */
+  /** Consulta espelhada do ProDoctor: paciente e horário só mudam lá; a presença muda aqui. */
   prodoctor_readonly?: boolean
+  /** Nova consulta numa unidade com ProDoctor: é marcada lá (scheduled_at vira o ISO do horário livre). */
+  prodoctor?: boolean
+  /** AAAA-MM-DD. Obrigatório para marcar no ProDoctor. */
+  birth_date?: string
 }
 
 export interface ModalWorkspaceOption {
@@ -71,6 +78,7 @@ export interface ModalWorkspaceOption {
   accepts_private?: boolean
   insurer_ids?: string[]
   health_plans?: string[]
+  uses_prodoctor?: boolean
 }
 
 interface AppointmentModalProps {
@@ -79,7 +87,7 @@ interface AppointmentModalProps {
   initialValues?: Partial<AppointmentFormValues>
   workspaces?: ModalWorkspaceOption[]
   onSave: (values: AppointmentFormValues) => Promise<void>
-  onDelete?: () => Promise<void>
+  onDelete?: (opts?: { localOnly?: boolean }) => Promise<void>
   showTranscriptions?: boolean
   procedures?: CatalogProcedureOption[]
   healthPlans?: string[]
@@ -101,6 +109,29 @@ const EMPTY: AppointmentFormValues = {
 }
 
 const NO_PROCEDURE = '__none__'
+
+// Presença que a equipe registra numa consulta do ProDoctor (fica só na MedScale).
+const PRODOCTOR_PRESENCE = ['confirmado', 'realizado', 'no_show'] as const
+const STATUS_LABELS: Record<string, string> = {
+  agendado: 'Agendado',
+  confirmado: 'Confirmado',
+  realizado: 'Realizado',
+  cancelado: 'Cancelado',
+  no_show: 'No-show',
+}
+const PRODOCTOR_BOOK_FALLBACK = 'Não foi possível marcar no ProDoctor. Confira a agenda de lá antes de tentar de novo.'
+const PRODOCTOR_CANCEL_FALLBACK = 'Não foi possível cancelar no ProDoctor agora. Tente de novo ou cancele direto por lá.'
+const PRODOCTOR_MISMATCH_FALLBACK = 'No ProDoctor, esse horário está vazio ou com outro paciente. Cancelar só aqui na MedScale?'
+
+/** Dia (São Paulo) para buscar horários: o clicado no calendário, nunca antes de hoje. */
+function initialProdoctorDay(scheduledAt: string | undefined): string {
+  const today = saoPauloDay(new Date())
+  if (!scheduledAt) return today
+  const clicked = new Date(scheduledAt)
+  if (Number.isNaN(clicked.getTime())) return today
+  const day = saoPauloDay(clicked)
+  return day < today ? today : day
+}
 const PARTICULAR = '__particular__'
 const LEGACY_PLAN = '__legacy_plan__'
 
@@ -142,7 +173,7 @@ interface AppointmentFormProps {
   initialValues?: Partial<AppointmentFormValues>
   workspaces: ModalWorkspaceOption[]
   onSave: (values: AppointmentFormValues) => Promise<void>
-  onDelete?: () => Promise<void>
+  onDelete?: (opts?: { localOnly?: boolean }) => Promise<void>
   onOpenChange: (open: boolean) => void
   showTranscriptions?: boolean
   procedures: CatalogProcedureOption[]
@@ -159,6 +190,19 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
   const showUnitPicker = workspaces.length > 1
   const billingMode = billingInsurers.length > 0
   const readonly = Boolean(values.prodoctor_readonly)
+  const readonlyCancelled = readonly && initialValues?.status === 'cancelado'
+  const [formError, setFormError] = useState<string | null>(null)
+
+  // Nova consulta em unidade com ProDoctor: data + horário livre de lá.
+  const [pdDate, setPdDate] = useState(() => initialProdoctorDay(initialValues?.scheduled_at))
+  const [pdStart, setPdStart] = useState<string | null>(null)
+  const [pdReload, setPdReload] = useState(0)
+  // Horário clicado no calendário: escolhido sozinho só na primeira busca, se estiver livre.
+  const [pdPreferred, setPdPreferred] = useState<number | null>(() =>
+    initialValues?.scheduled_at ? new Date(initialValues.scheduled_at).getTime() : null,
+  )
+  const [cancelStep, setCancelStep] = useState<null | 'confirm' | 'mismatch'>(null)
+  const [cancelling, setCancelling] = useState(false)
 
   // Só o que a unidade escolhida aceita: particular e os convênios ligados a ela.
   const unit = workspaces.find((w) => w.id === values.workspace_id) ?? (workspaces.length === 1 ? workspaces[0] : undefined)
@@ -167,6 +211,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
     ? billingInsurers.filter((i) => unit.insurer_ids!.includes(i.id))
     : billingInsurers
   const unitHealthPlans = unit?.health_plans ?? healthPlans
+  const prodoctorNew = !values.id && Boolean(unit?.uses_prodoctor)
 
   // Modo faturamento: o "Atendimento" lista as operadoras cadastradas.
   const billingChoice = values.billing?.insurer_id ?? (values.health_plan ? LEGACY_PLAN : PARTICULAR)
@@ -245,6 +290,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
   const paymentBlocked = paymentProblem !== null && paymentChanged
 
   const handleSave = async () => {
+    if (prodoctorNew) return handleProdoctorBook()
     if (!values.patient_name || !values.patient_phone || !values.scheduled_at) return
     if (paymentBlocked) return
     setSaving(true)
@@ -257,6 +303,47 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
       setSaving(false)
     }
   }
+
+  const handleProdoctorBook = async () => {
+    if (!values.patient_name || !values.patient_phone || !values.birth_date || !pdStart) return
+    if (paymentBlocked || saving) return
+    setSaving(true)
+    setFormError(null)
+    try {
+      await onSave({ ...values, prodoctor: true, scheduled_at: pdStart, duration_min: 30, status: 'agendado' })
+      onOpenChange(false)
+    } catch (err) {
+      setFormError(friendlyErrorMessage(err, PRODOCTOR_BOOK_FALLBACK))
+      // Horário ocupado lá: recarrega os livres e mantém o resto do formulário.
+      if (err instanceof AgendaApiError && err.status === 409) {
+        setPdStart(null)
+        setPdPreferred(null)
+        setPdReload((n) => n + 1)
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleProdoctorCancel = async (localOnly: boolean) => {
+    if (!onDelete || cancelling) return
+    setCancelling(true)
+    setFormError(null)
+    try {
+      await onDelete(localOnly ? { localOnly: true } : undefined)
+    } catch (err) {
+      if (err instanceof AgendaApiError && err.code === 'prodoctor_mismatch') {
+        setCancelStep('mismatch')
+      } else {
+        setCancelStep(null)
+        setFormError(friendlyErrorMessage(err, PRODOCTOR_CANCEL_FALLBACK))
+      }
+    } finally {
+      setCancelling(false)
+    }
+  }
+
+  const todaySaoPaulo = saoPauloDay(new Date())
 
   return (
     <>
@@ -277,6 +364,11 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
       )}
 
       {readonly && <p className="text-sm text-gray-500">{PRODOCTOR_READONLY_ERROR}</p>}
+      {prodoctorNew && (
+        <p className="rounded-lg bg-[var(--cyan-10)] p-3 text-sm text-[var(--navy-dark)]">
+          Esta unidade usa o ProDoctor. A consulta será marcada direto lá.
+        </p>
+      )}
 
       <div className="space-y-3">
           {showUnitPicker && (
@@ -284,9 +376,13 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
               <Label>Unidade</Label>
               <Select
                 value={values.workspace_id ?? ''}
-                onValueChange={(id) =>
-                  id && setValues((v) => ({ ...v, workspace_id: id, procedure_id: null, price: '' }))
-                }
+                onValueChange={(id) => {
+                  if (!id) return
+                  setValues((v) => ({ ...v, workspace_id: id, procedure_id: null, price: '' }))
+                  setPdStart(null)
+                  setPdPreferred(null)
+                  setFormError(null)
+                }}
                 disabled={Boolean(values.id)}
               >
                 <SelectTrigger>
@@ -329,26 +425,71 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
               onChange={(e) => setValues((v) => ({ ...v, patient_phone: e.target.value }))}
             />
           </div>
-          <div>
-            <Label htmlFor="scheduled_at">Data e hora</Label>
-            <Input
-              id="scheduled_at"
-              type="datetime-local"
-              value={values.scheduled_at}
-              disabled={readonly}
-              onChange={(e) => setValues((v) => ({ ...v, scheduled_at: e.target.value }))}
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
+          {prodoctorNew ? (
+            <>
+              <div>
+                <Label htmlFor="birth_date">Data de nascimento</Label>
+                <Input
+                  id="birth_date"
+                  type="date"
+                  required
+                  max={todaySaoPaulo}
+                  value={values.birth_date ?? ''}
+                  onChange={(e) => setValues((v) => ({ ...v, birth_date: e.target.value }))}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <Label htmlFor="prodoctor_date">Data</Label>
+                  <Input
+                    id="prodoctor_date"
+                    type="date"
+                    min={todaySaoPaulo}
+                    value={pdDate}
+                    onChange={(e) => {
+                      if (!e.target.value) return
+                      setPdDate(e.target.value)
+                      setPdStart(null)
+                      setPdPreferred(null)
+                      setFormError(null)
+                    }}
+                  />
+                </div>
+                <ProdoctorSlotPicker
+                  workspaceId={unit?.id ?? values.workspace_id ?? null}
+                  date={pdDate}
+                  value={pdStart}
+                  onChange={setPdStart}
+                  reloadKey={pdReload}
+                  preferredStart={pdPreferred}
+                />
+              </div>
+              <p className="text-xs text-gray-400">Duração: 30 minutos.</p>
+            </>
+          ) : (
             <div>
-              <Label>Duração (min)</Label>
+              <Label htmlFor="scheduled_at">Data e hora</Label>
               <Input
-                type="number"
-                value={values.duration_min}
+                id="scheduled_at"
+                type="datetime-local"
+                value={values.scheduled_at}
                 disabled={readonly}
-                onChange={(e) => setValues((v) => ({ ...v, duration_min: Number(e.target.value) }))}
+                onChange={(e) => setValues((v) => ({ ...v, scheduled_at: e.target.value }))}
               />
             </div>
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            {!prodoctorNew && (
+              <div>
+                <Label>Duração (min)</Label>
+                <Input
+                  type="number"
+                  value={values.duration_min}
+                  disabled={readonly}
+                  onChange={(e) => setValues((v) => ({ ...v, duration_min: Number(e.target.value) }))}
+                />
+              </div>
+            )}
             <div>
               <Label>Tipo</Label>
               <Select
@@ -497,28 +638,44 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
               />
             </div>
           )}
-          <div>
-            <Label>Status</Label>
-            <Select
-              value={values.status}
-              disabled={readonly}
-              onValueChange={(s) => setValues((v) => ({ ...v, status: s as AppointmentStatus }))}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {initialValues?.status === 'pendente_confirmacao_externa' && (
-                  <SelectItem value="pendente_confirmacao_externa">Aguardando clínica</SelectItem>
+          {!prodoctorNew && (
+            <div>
+              <Label>Status</Label>
+              <Select
+                value={values.status}
+                disabled={readonlyCancelled}
+                onValueChange={(st) => setValues((v) => ({ ...v, status: st as AppointmentStatus }))}
+              >
+                <SelectTrigger>
+                  <SelectValue>{(st) => STATUS_LABELS[String(st)] ?? (st === 'pendente_confirmacao_externa' ? 'Aguardando clínica' : String(st))}</SelectValue>
+                </SelectTrigger>
+                {readonly ? (
+                  // Consulta do ProDoctor: só a presença; cancelar é pelo botão (desmarca lá).
+                  <SelectContent>
+                    {!(PRODOCTOR_PRESENCE as readonly string[]).includes(initialValues?.status ?? '') && initialValues?.status && (
+                      <SelectItem value={initialValues.status}>{STATUS_LABELS[initialValues.status] ?? initialValues.status}</SelectItem>
+                    )}
+                    {PRODOCTOR_PRESENCE.map((st) => (
+                      <SelectItem key={st} value={st}>
+                        {STATUS_LABELS[st]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                ) : (
+                  <SelectContent>
+                    {initialValues?.status === 'pendente_confirmacao_externa' && (
+                      <SelectItem value="pendente_confirmacao_externa">Aguardando clínica</SelectItem>
+                    )}
+                    <SelectItem value="agendado">Agendado</SelectItem>
+                    <SelectItem value="confirmado">Confirmado</SelectItem>
+                    <SelectItem value="realizado">Realizado</SelectItem>
+                    <SelectItem value="cancelado">Cancelado</SelectItem>
+                    <SelectItem value="no_show">No-show</SelectItem>
+                  </SelectContent>
                 )}
-                <SelectItem value="agendado">Agendado</SelectItem>
-                <SelectItem value="confirmado">Confirmado</SelectItem>
-                <SelectItem value="realizado">Realizado</SelectItem>
-                <SelectItem value="cancelado">Cancelado</SelectItem>
-                <SelectItem value="no_show">No-show</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+              </Select>
+            </div>
+          )}
           <div>
             <Label htmlFor="notes">Observações</Label>
             <Textarea
@@ -530,10 +687,63 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
         </div>
 
         {paymentBlocked && <p className="mt-3 text-xs text-red-600">{paymentProblem}</p>}
+        {formError && <p className="mt-3 text-sm text-red-600">{formError}</p>}
+
+        {readonly && cancelStep && (
+          <div className="mt-3 space-y-2 rounded-lg border border-red-200 bg-red-50 p-3">
+            <p className="text-sm text-red-700">
+              {cancelStep === 'confirm'
+                ? 'Isso também desmarca no ProDoctor.'
+                : PRODOCTOR_MISMATCH_FALLBACK}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={cancelling}
+                onClick={() => setCancelStep(null)}
+              >
+                Voltar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="bg-red-600 text-white hover:bg-red-700"
+                disabled={cancelling}
+                onClick={() => handleProdoctorCancel(cancelStep === 'mismatch')}
+              >
+                {cancelling
+                  ? 'Cancelando...'
+                  : cancelStep === 'confirm'
+                    ? 'Cancelar consulta'
+                    : 'Cancelar só aqui'}
+              </Button>
+            </div>
+          </div>
+        )}
 
         <DialogFooter className="gap-2 sm:justify-between">
           {onDelete && values.id && !readonly ? (
-            <Button variant="ghost" className="text-red-600 hover:text-red-700" onClick={onDelete}>
+            <Button
+              variant="ghost"
+              className="text-red-600 hover:text-red-700"
+              onClick={() => onDelete().catch(() => {
+                // erro já é mostrado pelo AgendaClient — modal fica aberto
+              })}
+            >
+              Cancelar consulta
+            </Button>
+          ) : onDelete && values.id && readonly && !readonlyCancelled ? (
+            <Button
+              variant="ghost"
+              className="text-red-600 hover:text-red-700"
+              disabled={cancelling || cancelStep !== null}
+              onClick={() => {
+                setFormError(null)
+                setCancelStep('confirm')
+              }}
+            >
               Cancelar consulta
             </Button>
           ) : (
@@ -541,10 +751,17 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
           )}
           <Button
             onClick={handleSave}
-            disabled={saving || paymentBlocked}
+            disabled={
+              saving ||
+              paymentBlocked ||
+              readonlyCancelled ||
+              (prodoctorNew && (!pdStart || !values.birth_date || !values.patient_name || !values.patient_phone))
+            }
             className="bg-[var(--cyan)] text-[var(--navy-dark)] hover:bg-[var(--cyan-dark)]"
           >
-            {saving ? 'Salvando...' : 'Salvar'}
+            {prodoctorNew
+              ? saving ? 'Marcando no ProDoctor...' : 'Marcar no ProDoctor'
+              : saving ? 'Salvando...' : 'Salvar'}
           </Button>
       </DialogFooter>
     </>

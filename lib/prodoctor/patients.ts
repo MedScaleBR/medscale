@@ -15,7 +15,8 @@ const CAMPO_TELEFONE = 2
 // por isso o telefone é enviado sem tipoTelefone.
 
 export interface ProdoctorPatientInput {
-  patientId: string
+  /** null: sem cadastro próprio na MedScale (ex.: telefone de outra pessoa). Não lê nem grava prodoctor_patients. */
+  patientId: string | null
   fullName: string
   birthDate: string // AAAA-MM-DD
   phone: string // como guardado em patients.phone
@@ -60,6 +61,7 @@ async function search(conn: ProdoctorConnection, termo: string, campo: number): 
  * reaproveitá-lo quando a mesma pessoa voltar. Falha só é registrada (sem dados do paciente).
  */
 async function saveLink(supabase: SupabaseAdmin, conn: ProdoctorConnection, input: ProdoctorPatientInput, codigo: number) {
+  if (input.patientId === null) return
   try {
     const { error } = await supabase
       .from('prodoctor_patients')
@@ -88,12 +90,14 @@ export async function findOrCreateProdoctorPatient(
   conn: ProdoctorConnection,
   input: ProdoctorPatientInput,
 ): Promise<FindPatientResult> {
-  const { data: stored } = await supabase
-    .from('prodoctor_patients')
-    .select('paciente_codigo, nome_normalizado, data_nascimento')
-    .eq('workspace_id', conn.workspaceId)
-    .eq('patient_id', input.patientId)
-    .maybeSingle()
+  const { data: stored } = input.patientId === null
+    ? { data: null }
+    : await supabase
+        .from('prodoctor_patients')
+        .select('paciente_codigo, nome_normalizado, data_nascimento')
+        .eq('workspace_id', conn.workspaceId)
+        .eq('patient_id', input.patientId)
+        .maybeSingle()
   // MedScale tem um paciente por telefone: se a mãe marcou antes e agora é o
   // filho, o vínculo aponta para o prontuário da mãe. Só reaproveita quando
   // nome e nascimento guardados batem com os de agora; senão refaz a busca.

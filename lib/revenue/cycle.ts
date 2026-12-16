@@ -275,6 +275,23 @@ export async function applyAppointmentRevenue(
     return
   }
 
+  // Saiu de no_show (a equipe corrigiu a presença): a falta tinha cancelado a
+  // previsão. Reabre para o passo abaixo promovê-la (realizado) ou mantê-la
+  // pendente (agendado/confirmado). Só 'cancelled' — 'paid'/'realized' ficam.
+  if (previousStatus === 'no_show' && nextStatus !== 'no_show' && nextStatus !== 'cancelado') {
+    const { error } = await supabase
+      .from('revenue_entries')
+      .update({ payment_status: 'pending' })
+      .eq('appointment_id', booking.appointmentId)
+      .eq('payment_status', 'cancelled')
+    if (error) {
+      console.error('[revenue-cycle] falha ao reabrir previsão de consulta que deixou de ser falta', {
+        appointmentId: booking.appointmentId,
+        error: error.message,
+      })
+    }
+  }
+
   // Pendente de clínica parceira não gera previsão; ela nasce quando a clínica confirma.
   if (nextStatus !== 'cancelado' && nextStatus !== PENDING_EXTERNAL_STATUS && booking.amount != null && booking.amount > 0) {
     await createBookingRevenueEntry(supabase, booking)

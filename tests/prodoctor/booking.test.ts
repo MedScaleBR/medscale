@@ -276,3 +276,17 @@ describe('cancelOnProdoctor', () => {
     })
   })
 })
+
+describe('bookOnProdoctor: origem no complemento', () => {
+  it('pelo painel: "Agendado pelo painel (MedScale)"; a Clara continua como antes', async () => {
+    const spy = api({
+      '/Agenda/Livres': livre,
+      '/Agenda/Detalhar': { status: 400, body: { message: { system: { message: 'sem agendamento' } } } },
+      '/Agenda/Inserir': ok({ agendamento: { paciente: { codigo: 55 } } }),
+    })
+    await bookOnProdoctor(asAdmin(linked()), conn, { ...baseInput, reason: null, origin: 'painel' })
+    await bookOnProdoctor(asAdmin(linked()), conn, baseInput)
+    const complementos = calls(spy, '/Agenda/Inserir').map(c => bodyOf(c).agendamento.complemento)
+    expect(complementos).toEqual(['Agendado pelo painel (MedScale)', 'Agendado pela Clara (MedScale) — dor de cabeça'])
+  })
+})

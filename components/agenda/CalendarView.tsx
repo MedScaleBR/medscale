@@ -13,11 +13,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  PRODOCTOR_EVENT_LEGEND,
+  PRODOCTOR_EVENT_PLACEHOLDER_MIN,
+  PRODOCTOR_EVENT_READONLY_TEXT,
+  PRODOCTOR_RANGE_NOTICE,
+  beyondProdoctorRange,
+  hideMirroredEvents,
+  prodoctorSyncLine,
+  type ProdoctorAgendaEventView,
+  type ProdoctorSyncInfo,
+} from '@/lib/prodoctor/agenda-view'
 import { AppointmentModal, type AppointmentFormValues, type CatalogProcedureOption } from './AppointmentModal'
 import type { InsurerOption } from '@/components/billing/PatientInsurances'
 import type { WorkspaceOption } from './AgendaClient'
 import { PENDING_EXTERNAL_STATUS, type Database } from '@/types/database'
-import { appointmentEventStyle, PENDING_EVENT_STYLE, PENDING_LEGEND_LABEL } from './event-style'
+import { appointmentEventStyle, PENDING_EVENT_STYLE, PENDING_LEGEND_LABEL, prodoctorEventStyle } from './event-style'
 import type { BusyBlock } from '@/lib/google/reconcile'
 
 type Appointment = Database['public']['Tables']['appointments']['Row']
@@ -25,6 +37,7 @@ type Appointment = Database['public']['Tables']['appointments']['Row']
 type CalEvent =
   | { kind: 'appointment'; id: string; title: string; start: Date; end: Date; resource: Appointment }
   | { kind: 'busy'; id: string; title: string; start: Date; end: Date; resource: BusyBlock }
+  | { kind: 'prodoctor'; id: string; title: string; start: Date; end: Date; resource: ProdoctorAgendaEventView }
 
 // Paleta estável para colorir eventos por unidade (funciona sobre fundo branco).
 const UNIT_COLORS = ['#0ea5e9', '#6366f1', '#ec4899', '#f59e0b', '#10b981', '#8b5cf6', '#ef4444', '#0d9488']
@@ -85,11 +98,15 @@ interface CalendarViewProps {
   activeWorkspaceId: string
   onCreate: (values: AppointmentFormValues) => Promise<void>
   onUpdate: (id: string, values: AppointmentFormValues) => Promise<void>
-  onDelete: (id: string) => Promise<void>
+  onDelete: (id: string, opts?: { localOnly?: boolean }) => Promise<void>
   showTranscriptions?: boolean
   proceduresByWorkspace?: Record<string, CatalogProcedureOption[]>
   healthPlans?: string[]
   billingInsurers?: InsurerOption[]
+  /** Consultas marcadas no ProDoctor (só leitura). */
+  prodoctorEvents?: ProdoctorAgendaEventView[]
+  /** Unidades com a agenda do ProDoctor importada e a hora da última atualização. */
+  prodoctorSync?: ProdoctorSyncInfo[]
 }
 
 export function CalendarView({
@@ -104,6 +121,8 @@ export function CalendarView({
   proceduresByWorkspace,
   healthPlans,
   billingInsurers,
+  prodoctorEvents = [],
+  prodoctorSync = [],
 }: CalendarViewProps) {
   const [view, setView] = useState<View>('week')
   const [date, setDate] = useState(new Date())
@@ -111,6 +130,9 @@ export function CalendarView({
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<AppointmentFormValues | undefined>(undefined)
   const [unitFilter, setUnitFilter] = useState<string>(ALL)
+  const [prodoctorDetail, setProdoctorDetail] = useState<ProdoctorAgendaEventView | null>(null)
+  // Instante da carga da página: base do "desatualizado" e do alcance de 30 dias.
+  const [loadedAt] = useState(() => new Date())
 
   const multiUnit = workspaces.length > 1
   const colorByWorkspace = useMemo(() => {
@@ -155,8 +177,32 @@ export function CalendarView({
         end: new Date(b.end),
         resource: b,
       }))
-    return [...apptEvents, ...busyEvents]
-  }, [appointments, busyBlocks, unitFilter, multiUnit, nameByWorkspace])
+    // Importadas do ProDoctor, sem as que já são espelho de uma consulta da MedScale.
+    const prodoctorCalEvents: CalEvent[] = hideMirroredEvents(prodoctorEvents, appointments)
+      .filter((p) => matchesFilter(p.workspace_id))
+      .map((p) => {
+        const start = new Date(p.starts_at)
+        const unit = nameByWorkspace[p.workspace_id]
+        return {
+          kind: 'prodoctor',
+          id: `prodoctor-${p.id}`,
+          title: multiUnit && unit ? `${p.paciente_nome} · ${unit}` : p.paciente_nome,
+          start,
+          end: new Date(start.getTime() + PRODOCTOR_EVENT_PLACEHOLDER_MIN * 60_000),
+          resource: p,
+        }
+      })
+    return [...apptEvents, ...busyEvents, ...prodoctorCalEvents]
+  }, [appointments, busyBlocks, prodoctorEvents, unitFilter, multiUnit, nameByWorkspace])
+
+  const visibleSync = prodoctorSync.filter((u) => unitFilter === ALL || u.workspaceId === unitFilter)
+  const hasProdoctorEvents = events.some((e) => e.kind === 'prodoctor')
+  // Fim do período exibido (aproximado): o mês inteiro na visão Mês, uma semana nas outras.
+  const rangeEnd =
+    view === 'month'
+      ? new Date(date.getFullYear(), date.getMonth() + 1, 0, 23, 59)
+      : new Date(date.getTime() + 7 * 24 * 3600 * 1000)
+  const showRangeNotice = visibleSync.length > 0 && beyondProdoctorRange(rangeEnd, loadedAt)
 
   const hasPending = useMemo(
     () => events.some((e) => e.kind === 'appointment' && e.resource.status === PENDING_EXTERNAL_STATUS),
@@ -185,6 +231,10 @@ export function CalendarView({
 
   const handleSelectEvent = useCallback((event: object) => {
     const e = event as CalEvent
+    if (e.kind === 'prodoctor') {
+      setProdoctorDetail(e.resource)
+      return
+    }
     if (e.kind !== 'appointment') return // bloqueio do Google — só visual, não editável
     const a = e.resource
     setEditing({
@@ -262,6 +312,27 @@ export function CalendarView({
         </div>
       )}
 
+      {visibleSync.length > 0 && (
+        <div className="mb-3 space-y-1">
+          {hasProdoctorEvents && (
+            <div className="flex items-center gap-1.5 text-xs text-gray-500">
+              <span className="inline-block h-2.5 w-4 rounded-sm" style={prodoctorEventStyle({})} />
+              {PRODOCTOR_EVENT_LEGEND}
+            </div>
+          )}
+          {visibleSync.map((u) => {
+            const line = prodoctorSyncLine(u.syncedAt, loadedAt)
+            return (
+              <p key={u.workspaceId} className={line.stale ? 'text-xs text-amber-700' : 'text-xs text-gray-400'}>
+                {multiUnit ? `${nameByWorkspace[u.workspaceId] ?? 'Unidade'}: ` : ''}
+                {line.text}
+              </p>
+            )
+          })}
+          {showRangeNotice && <p className="text-xs text-gray-400">{PRODOCTOR_RANGE_NOTICE}</p>}
+        </div>
+      )}
+
       {hasPending && (
         <div className="mb-3 flex items-center gap-1.5 text-xs text-gray-500">
           <span className="inline-block h-2.5 w-4 rounded-sm" style={PENDING_EVENT_STYLE} />
@@ -287,6 +358,10 @@ export function CalendarView({
         formats={isMobile ? MOBILE_FORMATS : undefined}
         eventPropGetter={(event) => {
           const e = event as CalEvent
+          if (e.kind === 'prodoctor') {
+            const unitColor = colorByWorkspace[e.resource.workspace_id]
+            return { style: prodoctorEventStyle({ unitColor: multiUnit ? unitColor : undefined }) }
+          }
           if (e.kind === 'busy') {
             return {
               style: {
@@ -306,6 +381,41 @@ export function CalendarView({
         }}
       />
 
+      <Dialog open={prodoctorDetail !== null} onOpenChange={(o) => !o && setProdoctorDetail(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Consulta do ProDoctor</DialogTitle>
+          </DialogHeader>
+          {prodoctorDetail && (
+            <dl className="space-y-2 text-sm">
+              <div>
+                <dt className="text-xs text-gray-400">Paciente</dt>
+                <dd className="text-gray-900">{prodoctorDetail.paciente_nome}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-gray-400">Data e hora</dt>
+                <dd className="text-gray-900">
+                  {new Date(prodoctorDetail.starts_at).toLocaleString('pt-BR', {
+                    timeZone: 'America/Sao_Paulo',
+                    weekday: 'short',
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-gray-400">Unidade</dt>
+                <dd className="text-gray-900">{nameByWorkspace[prodoctorDetail.workspace_id] ?? '—'}</dd>
+              </div>
+              <p className="pt-1 text-sm text-gray-500">{PRODOCTOR_EVENT_READONLY_TEXT}</p>
+            </dl>
+          )}
+        </DialogContent>
+      </Dialog>
+
       <AppointmentModal
         open={modalOpen}
         onOpenChange={setModalOpen}
@@ -314,13 +424,11 @@ export function CalendarView({
         onSave={handleSave}
         onDelete={
           editing?.id
-            ? async () => {
-                try {
-                  await onDelete(editing.id!)
-                  setModalOpen(false)
-                } catch {
-                  // erro já é mostrado pelo AgendaClient — modal fica aberto
-                }
+            ? async (opts?: { localOnly?: boolean }) => {
+                // Falha propaga para o modal (que fica aberto); o AgendaClient
+                // já mostra o erro das consultas sem ProDoctor.
+                await onDelete(editing.id!, opts)
+                setModalOpen(false)
               }
             : undefined
         }

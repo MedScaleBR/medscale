@@ -67,6 +67,15 @@ describe('POST /api/transcriptions/generate-record — etapa Claude/SOAP', () =>
     expect(g.notifyTranscriptionFailed).not.toHaveBeenCalled()
   })
 
+  it('deve passar a duração da gravação para o SOAP avisar quando há pouca fala', async () => {
+    g.generateSOAP = vi.fn(async () => SOAP_RECORD)
+    setup({ transcriptions: { select: { data: transcribedRow({ duration_seconds: 1797 }) }, update: { data: null } } })
+
+    await generateRecordRoute(request({ transcription_id: 't1' }))
+
+    expect(g.generateSOAP).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ durationSeconds: 1797 }))
+  })
+
   it('deve marcar error e notificar o médico quando o Claude falha na terceira tentativa', async () => {
     g.generateSOAP = vi.fn(async () => {
       throw new Error('Claude indisponível')

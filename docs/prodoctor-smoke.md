@@ -54,3 +54,29 @@ O script usa um banco de mentira em memória: nada é gravado no MedScale. A sen
 - [ ] O "Expediente presencial" da unidade deixa de valer com o ProDoctor ligado (dias e horários vêm do ProDoctor); só a "agenda aberta até" continua valendo.
 - [ ] Ligar a integração só depois de tudo acima.
 - [ ] Ligar fora do horário de atendimento e esperar 5 minutos antes de anunciar à clínica: as outras instâncias do servidor guardam a configuração da Clara por até 5 minutos.
+
+## Agenda do dia (consultas marcadas no ProDoctor na /agenda)
+
+Só leitura. Faça junto com a clínica, num dia em que ela consiga marcar, desmarcar e remarcar consultas de teste.
+
+```
+PRODOCTOR_API_KEY=… PRODOCTOR_API_PASSWORD=… PRODOCTOR_LOCAL=… PRODOCTOR_USUARIO=… \
+PRODOCTOR_DIA=AAAA-MM-DD PRODOCTOR_DETALHAR=HH:mm npx tsx scripts/prodoctor-agenda-smoke.ts
+```
+
+O script imprime a estrutura de `Agenda/Listar` (campos, tipos, flags de estado, origem) com nomes, telefones, e-mails e textos mascarados. `PRODOCTOR_DETALHAR` chama `Agenda/Detalhar` num horário do mesmo dia.
+
+O que o swagger já diz (lido em 16/12/2026): cada item tem `hora`, `paciente` (`codigo` inteiro, `nome`), `livre`, `bloqueado`, `descricaoPaciente`, `estadoAgendaConsulta` (`confirmado`, `compareceu`, `atendido`, `faltou`…), `tipoAgendamento`, `origem` (0 ProDoctor, 1 agendamento online, 2 API aberta, 3 lista de espera, 4 confirmação), além de telefones, e-mail, convênio, procedimento e complemento. **Não há** status de desmarcado, duração nem id próprio do agendamento.
+
+Respostas (preencher com a clínica):
+
+1. Campos além de `hora` e `paciente` que vêm de fato: _____
+2. Consulta desmarcada some, vem sem paciente ou vem com algum flag? E uma falta (`faltou`)? _____
+3. Agendamento marcado só com nome, sem cadastro: `paciente` vem com `codigo`, sem `codigo`, nulo com `descricaoPaciente`? _____
+4. Dia sem expediente: lista vazia, `diaAgendaConsulta` nulo ou erro? _____
+5. `Agenda/Detalhar` num horário desmarcado devolve o quê? _____
+6. Ao remarcar, o horário antigo some e o novo aparece com o mesmo `paciente.codigo`? _____
+
+**Enquanto a 2 ou a 5 estiver em branco, a atualização automática dos espelhos (cancelar/remarcar) fica desligada.** A /agenda só mostra as consultas importadas.
+
+Também confirmar antes de ligar: a chave tem permissão **Acessar Agenda**, e o contrato com a clínica cobre guardar nome e código de pacientes que nunca falaram com a MedScale.

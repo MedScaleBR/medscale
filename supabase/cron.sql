@@ -83,6 +83,40 @@ select cron.schedule(
   $$
 );
 
+-- PRODOCTOR AGENDA: traz para a /agenda (só leitura) as consultas marcadas no
+-- ProDoctor, nas unidades com agenda_sync_enabled. Minutos 5/20/35: hoje até +2;
+-- minuto 50: hoje até +30, antes dos lembretes do ponto. Depende de
+-- migration_prodoctor_agenda.sql.
+select cron.schedule(
+  'prodoctor-agenda',
+  '5,20,35 * * * *',
+  $$
+    select net.http_post(
+      url     := 'https://medscalebr.com/api/cron/prodoctor-agenda',
+      headers := jsonb_build_object(
+        'Content-Type',  'application/json',
+        'Authorization', 'Bearer ' || public.cron_secret()
+      ),
+      body    := '{"full": false}'::jsonb
+    );
+  $$
+);
+
+select cron.schedule(
+  'prodoctor-agenda-full',
+  '50 * * * *',
+  $$
+    select net.http_post(
+      url     := 'https://medscalebr.com/api/cron/prodoctor-agenda',
+      headers := jsonb_build_object(
+        'Content-Type',  'application/json',
+        'Authorization', 'Bearer ' || public.cron_secret()
+      ),
+      body    := '{"full": true}'::jsonb
+    );
+  $$
+);
+
 -- NO-SHOW: marca consultas passadas sem confirmação como no_show — 30min após o ponto
 select cron.schedule(
   'mark-noshow',

@@ -1,14 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { requireCronAuth } from '@/lib/cron-auth'
 import { createAdminClient } from '@/lib/supabase/server'
-import { pickConsultationModel, transcribeAudio } from '@/lib/transcriptions/whisper'
+import { CONSULTATION_MODEL, transcribeAudio } from '@/lib/transcriptions/whisper'
 import { trackTranscriptionCompleted, trackTranscriptionError } from '@/lib/analytics/posthog-server'
 import { notifyTranscriptionFailed } from '@/lib/transcriptions/notify-error'
 import { recordWhisperCost } from '@/lib/costs/record'
 import { cleanTranscript, NO_SPEECH_ERROR } from '@/lib/transcriptions/silence'
+import { hasTranscriptLoop } from '@/lib/transcriptions/transcript-quality'
+import { buildTranscriptionKeywords, loadTranscriptionKeywords } from '@/lib/transcriptions/keywords'
 
-// O Whisper leva mais que 60s numa consulta de ~9 min. Se a Vercel corta a
-// função no meio, o catch não roda e a linha fica presa em 'transcribing' —
+// Consulta de 30 min leva ~40s, e o dobro se entrar em loop e for refeita. Se a
+// Vercel corta a função no meio, o catch não roda e a linha fica presa em 'transcribing' —
 // quem destrava é app/api/cron/stuck-transcriptions.
 export const maxDuration = 300
 
@@ -39,21 +41,46 @@ export async function POST(req: NextRequest) {
 
     if (!signedData?.signedUrl) throw new Error('Could not generate signed URL')
 
-    const model = pickConsultationModel(transcription.duration_seconds)
-    // Tira as frases que o Whisper inventa em cima de silêncio (microfone
-    // mudo no meio da consulta) e marca o trecho — ver lib/transcriptions/silence.
-    const cleaned = cleanTranscript(await transcribeAudio(signedData.signedUrl, model))
+    // Vocabulário médico (lib/transcriptions/keywords). Se a busca falhar, vai
+    // só a lista geral: não vale atrasar nem perder a consulta por isso.
+    let keywords: string[]
+    try {
+      keywords = await loadTranscriptionKeywords(supabase, transcription)
+    } catch (err) {
+      console.error('[transcriptions/process] vocabulário indisponível, usando a lista geral:', transcription_id, String(err))
+      keywords = buildTranscriptionKeywords({})
+    }
 
-    // O Whisper cobra por duração, então o custo só é conhecido aqui, depois
-    // de transcrever. Uma tentativa que falhou não gera linha: a OpenAI não
+    // A OpenAI cobra por duração, então o custo só é conhecido depois de
+    // transcrever. Uma tentativa que falhou não gera linha: a OpenAI não
     // cobra pelo áudio que não voltou transcrito.
-    await recordWhisperCost({
-      ctx: { accountId: transcription.account_id, workspaceId: transcription.workspace_id },
-      durationSeconds: transcription.duration_seconds ?? 0,
-      transcriptionId: transcription_id,
-      source: 'consulta',
-      model,
-    })
+    const transcribe = async (options: { splitOnPauses?: boolean } = {}) => {
+      const raw = await transcribeAudio(signedData.signedUrl, { keywords, ...options })
+      await recordWhisperCost({
+        ctx: { accountId: transcription.account_id, workspaceId: transcription.workspace_id },
+        durationSeconds: transcription.duration_seconds ?? 0,
+        transcriptionId: transcription_id,
+        source: 'consulta',
+        model: CONSULTATION_MODEL,
+      })
+      // Tira frases inventadas em cima de silêncio e marca o trecho — ver
+      // lib/transcriptions/silence.
+      return cleanTranscript(raw)
+    }
+
+    let cleaned = await transcribe()
+
+    // Modelo em loop (repete o mesmo bloco e perde o que foi dito): tenta mais
+    // uma vez, cortando o áudio nas pausas. Se não melhorar, segue com a
+    // primeira versão e o prontuário sai com alerta (lib/transcriptions/generate-soap).
+    if (hasTranscriptLoop(cleaned.text)) {
+      try {
+        const second = await transcribe({ splitOnPauses: true })
+        if (second.hasSpeech && !hasTranscriptLoop(second.text)) cleaned = second
+      } catch (err) {
+        console.error('[transcriptions/process] nova tentativa após loop falhou:', transcription_id, String(err))
+      }
+    }
 
     // Gravação inteira muda: não há o que virar prontuário, e tentar de novo
     // só transcreveria o mesmo silêncio. Vai direto para erro, sem retry.

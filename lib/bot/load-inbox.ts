@@ -119,6 +119,7 @@ export async function loadInboxConversations(
     return {
       id: c.id,
       unit_name: c.workspace_id ? (unit?.name ?? 'Unidade') : null,
+      workspace_id: c.workspace_id ?? null,
       patient_phone: c.patient_phone,
       patient_name: patient?.full_name ?? null,
       patient_whatsapp_name: patient ? (whatsappNames.get(patient.id) ?? null) : null,

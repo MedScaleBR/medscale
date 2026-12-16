@@ -19,6 +19,14 @@ type SupabaseAdmin = SupabaseClient<Database>
 // Regra de segurança deste módulo: a Clara só diz "marcado" com ok:true, e ok:true
 // só sai quando o ProDoctor devolve payload.agendamento. Qualquer dúvida vira needs_team.
 
+/** Quem marcou: vai no complemento do agendamento no ProDoctor. */
+export type ProdoctorBookingOrigin = 'clara' | 'painel'
+
+const COMPLEMENTO: Record<ProdoctorBookingOrigin, string> = {
+  clara: 'Agendado pela Clara (MedScale)',
+  painel: 'Agendado pelo painel (MedScale)',
+}
+
 export type ProdoctorBookResult =
   | { ok: true; pacienteCodigo: number }
   | { ok: false; reason: 'slot_taken' }
@@ -67,6 +75,7 @@ export function buildAgendamentoBody(
     convenioCodigo: number
     tipo: 'consulta' | 'retorno'
     reason: string | null
+    origin?: ProdoctorBookingOrigin
   },
   pacienteCodigo: number,
 ) {
@@ -80,7 +89,7 @@ export function buildAgendamentoBody(
     telefone: telefone ? { numero: telefone } : undefined,
     email: input.patient.email || undefined,
     naoEnviarMsgConfirmacao: true,
-    complemento: 'Agendado pela Clara (MedScale)' + (input.reason ? ' — ' + input.reason : ''),
+    complemento: COMPLEMENTO[input.origin ?? 'clara'] + (input.reason ? ' — ' + input.reason : ''),
   }
   return { agendamento, agendamentoAlertas: ALERTAS_SUPRIMIDOS }
 }
@@ -118,6 +127,8 @@ export async function bookOnProdoctor(
     convenioCodigo: number
     tipo: 'consulta' | 'retorno'
     reason: string | null
+    /** Padrão: Clara. */
+    origin?: ProdoctorBookingOrigin
   },
 ): Promise<ProdoctorBookResult> {
   let failure: unknown | null = null

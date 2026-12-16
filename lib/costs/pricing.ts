@@ -69,12 +69,11 @@ export function claudeCostUsd(
   )
 }
 
-// Transcrição (OpenAI), em USD por minuto de áudio. O gpt-4o-mini-transcribe
-// cobra por token de áudio; US$0,003/min é a estimativa por minuto que a
-// própria OpenAI publica. Modelo desconhecido cai no preço do whisper-1.
+// Transcrição (OpenAI), em USD por minuto de áudio: gpt-transcribe na gravação
+// de consulta, whisper-1 no áudio do paciente no WhatsApp. Modelo desconhecido cai no preço do whisper-1.
 const TRANSCRIPTION_USD_PER_MINUTE: Record<string, number> = {
   'whisper-1': 0.006,
-  'gpt-4o-mini-transcribe': 0.003,
+  'gpt-transcribe': 0.0045,
 }
 
 /** Custo em USD de uma transcrição, pela duração do áudio. */
