@@ -56,7 +56,7 @@ const request = (method: string, body?: unknown) =>
   }) as never
 const ctx = { params: Promise.resolve({ id: 'a1' }) }
 
-describe('consulta espelhada do ProDoctor é somente leitura', () => {
+describe('consulta espelhada do ProDoctor: horário e paciente só leitura', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -84,11 +84,19 @@ describe('consulta espelhada do ProDoctor é somente leitura', () => {
     expect(g.supabase.callsTo('appointments', 'update')).toHaveLength(1)
   })
 
-  it('DELETE recusa', async () => {
+  it('PATCH aceita registrar a presença (no_show, realizado, confirmado)', async () => {
+    for (const status of ['no_show', 'realizado', 'confirmado']) {
+      setup(777)
+      const res = await PATCH(request('PATCH', { status }), ctx)
+      expect(res.status).toBe(200)
+      expect(g.supabase.callsTo('appointments', 'update')[0].payload).toMatchObject({ status })
+    }
+  })
+
+  it('DELETE sem conexão com o ProDoctor: 503 e nada muda (cancelar é pelo ProDoctor)', async () => {
     setup(777)
     const res = await DELETE(request('DELETE'), ctx)
-    expect(res.status).toBe(400)
-    expect((await res.json()).error).toBe(PRODOCTOR_READONLY_ERROR)
+    expect(res.status).toBe(503)
     expect(g.supabase.callsTo('appointments', 'update')).toHaveLength(0)
     expect(g.cancelEvent).not.toHaveBeenCalled()
   })

@@ -85,7 +85,7 @@ interface CalendarViewProps {
   activeWorkspaceId: string
   onCreate: (values: AppointmentFormValues) => Promise<void>
   onUpdate: (id: string, values: AppointmentFormValues) => Promise<void>
-  onDelete: (id: string) => Promise<void>
+  onDelete: (id: string, opts?: { localOnly?: boolean }) => Promise<void>
   showTranscriptions?: boolean
   proceduresByWorkspace?: Record<string, CatalogProcedureOption[]>
   healthPlans?: string[]
@@ -314,13 +314,11 @@ export function CalendarView({
         onSave={handleSave}
         onDelete={
           editing?.id
-            ? async () => {
-                try {
-                  await onDelete(editing.id!)
-                  setModalOpen(false)
-                } catch {
-                  // erro já é mostrado pelo AgendaClient — modal fica aberto
-                }
+            ? async (opts?: { localOnly?: boolean }) => {
+                // Falha propaga para o modal (que fica aberto); o AgendaClient
+                // já mostra o erro das consultas sem ProDoctor.
+                await onDelete(editing.id!, opts)
+                setModalOpen(false)
               }
             : undefined
         }

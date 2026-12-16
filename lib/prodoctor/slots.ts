@@ -125,6 +125,23 @@ export function saoPauloDayAndTime(start: Date): { day: string; hm: string } {
   return { day: format(local, 'yyyy-MM-dd'), hm: format(local, 'HH:mm') }
 }
 
+/** Instante de um horário do ProDoctor ('AAAA-MM-DD' + 'HH:mm', fuso de São Paulo). */
+export function saoPauloSlotStart(day: string, hm: string): TZDate {
+  const [y, m, d] = day.split('-').map(Number)
+  const [h, mi] = hm.split(':').map(Number)
+  return new TZDate(y, m - 1, d, h, mi, TZ)
+}
+
+/**
+ * Horários livres de um dia ('HH:mm'), direto do ProDoctor e sem cache — é a
+ * tela da equipe escolhendo agora. Inclui hoje; quem chama tira os que já passaram.
+ * Lança erros do cliente (quem chama registra o resultado).
+ */
+export async function getProdoctorFreeSlotsForDay(conn: ProdoctorConnection, day: string): Promise<string[]> {
+  const byDay = await fetchSlots(conn, day, day)
+  return byDay[day] ?? []
+}
+
 /** Revalidação sem cache: o horário (data+hora SP) ainda está livre? Lança erros do cliente. */
 export async function isProdoctorSlotFree(conn: ProdoctorConnection, start: Date): Promise<boolean> {
   const { day, hm } = saoPauloDayAndTime(start)

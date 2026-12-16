@@ -9,9 +9,21 @@ import { applyAppointmentRevenue } from '@/lib/revenue/cycle'
 import { resolveAppointmentBilling } from '@/lib/billing/appointments'
 import { ensureGuideSafely } from '@/lib/billing/guides'
 import { unitPaymentProblem } from '@/lib/billing/insurer-units'
-import { PENDING_EXTERNAL_STATUS } from '@/types/database'
+import { PENDING_EXTERNAL_STATUS, type Database } from '@/types/database'
 import { PENDING_STATUS_FORBIDDEN_ERROR } from '@/lib/outsourced/config'
 import { appointmentDedupKey, queueLeadConversion } from '@/lib/meta/conversions'
+import { getProdoctorUnitState } from '@/lib/prodoctor/connection'
+import {
+  PRODOCTOR_UNAVAILABLE_BOOK_ERROR,
+  bookFromPanel,
+  resolvePanelConvenio,
+  resolvePanelPatient,
+  validatePanelBooking,
+} from '@/lib/prodoctor/panel'
+
+// Numa unidade com ProDoctor, marcar faz até 6 ou 7 chamadas em sequência (até
+// 8 s cada). Se a função morrer depois de marcar lá, o espelho se perde.
+export const maxDuration = 60
 
 export async function GET(req: NextRequest) {
   const result = await requireWorkspaceSession(req)
@@ -112,6 +124,83 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Unidade com ProDoctor: a agenda oficial é a de lá. Marca lá primeiro e só
+  // depois grava o espelho aqui, sem evento no Google. Ligada mas sem como usar
+  // (segredo ilegível, erro de leitura) nunca cai no fluxo sem ProDoctor.
+  const admin = createAdminClient()
+  const prodoctor = await getProdoctorUnitState(admin, targetWorkspaceId)
+  if (prodoctor.kind === 'unavailable') {
+    return NextResponse.json({ error: PRODOCTOR_UNAVAILABLE_BOOK_ERROR }, { status: 503 })
+  }
+  if (prodoctor.kind === 'on') {
+    const now = new Date()
+    const invalid = validatePanelBooking(
+      { patientName: body.patient_name, birthDate: body.birth_date, scheduledAt: body.scheduled_at },
+      now,
+    )
+    if (invalid) return NextResponse.json({ error: invalid }, { status: 400 })
+    const fullName = String(body.patient_name).trim()
+    const birthDate = String(body.birth_date)
+
+    const convenio = await resolvePanelConvenio(supabase, admin, prodoctor.conn, {
+      accountId: session.accountId,
+      insurerId: billing.fields?.insurer_id ?? null,
+      healthPlan,
+    })
+    if (!convenio.ok) return NextResponse.json({ error: convenio.error }, { status: 400 })
+
+    const patient = await resolvePanelPatient(supabase, {
+      accountId: session.accountId,
+      patientId: typeof body.patient_id === 'string' && body.patient_id ? body.patient_id : null,
+      fullName,
+      phone: body.patient_phone,
+      birthDate,
+    })
+    if (!patient.ok) return NextResponse.json({ error: patient.error }, { status: 400 })
+
+    const start = new Date(body.scheduled_at)
+    const booked = await bookFromPanel<AppointmentRow>(
+      admin,
+      prodoctor.conn,
+      {
+        start,
+        patient: { ...patient.patient, fullName, birthDate, phone: body.patient_phone },
+        convenioCodigo: convenio.codigo,
+        tipo: body.type === 'retorno' ? 'retorno' : 'consulta',
+      },
+      async (codes) =>
+        supabase
+          .from('appointments')
+          .insert({
+            workspace_id: targetWorkspaceId,
+            account_id: session.accountId,
+            doctor_id: session.userId,
+            patient_id: patient.patient.patientId,
+            patient_name: fullName,
+            patient_phone: body.patient_phone,
+            scheduled_at: start.toISOString(),
+            duration_min: 30,
+            type: body.type ?? 'consulta',
+            source: 'manual',
+            // A presença é registrada depois; nasce sempre agendada.
+            status: 'agendado',
+            notes: body.notes ?? null,
+            procedure_id: procedureId,
+            procedure_name: procedureName,
+            price: snapshotPrice,
+            health_plan: healthPlan,
+            ...(billing.fields ?? {}),
+            gcal_event_id: null,
+            ...codes,
+          })
+          .select()
+          .single(),
+    )
+    if (!booked.ok) return NextResponse.json({ error: booked.error }, { status: booked.status })
+    await afterCreate(booked.row, { accountId: session.accountId, workspaceId: targetWorkspaceId, procedureId, procedureName, snapshotPrice, healthPlan })
+    return NextResponse.json(booked.row, { status: 201 })
+  }
+
   // Google Calendar é a fonte de verdade: se o workspace está conectado, o
   // evento precisa existir lá antes de gravarmos qualquer coisa no Supabase —
   // sem isso, uma falha do Google ficava em silêncio e o /agenda mostrava uma
@@ -183,44 +272,63 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: error.message }, { status: 500 })
   }
 
+  if (data) {
+    await afterCreate(data, { accountId: session.accountId, workspaceId: targetWorkspaceId, procedureId, procedureName, snapshotPrice, healthPlan })
+  }
+
+  return NextResponse.json(data, { status: 201 })
+}
+
+type AppointmentRow = Database['public']['Tables']['appointments']['Row']
+
+// Depois de gravar a consulta (Google ou espelho do ProDoctor): receita, guia
+// TISS e conversão da Meta, iguais nos dois caminhos.
+async function afterCreate(
+  data: AppointmentRow,
+  ctx: {
+    accountId: string
+    workspaceId: string
+    procedureId: string | null
+    procedureName: string | null
+    snapshotPrice: number | null
+    healthPlan: string | null
+  },
+) {
+  const { procedureId, procedureName, snapshotPrice, healthPlan } = ctx
   // Ciclo de receita: entrada PREVISTA ligada ao agendamento e, se a consulta
   // já nasce realizada/no-show, promove/cancela a entrada em seguida. Consulta
   // por convênio (healthPlan) fica fora do ciclo. Client admin (revenue_entries
   // é RLS exclusiva de owner). No-op se o módulo estiver inativo, sem preço
   // conhecido, ou já criada para este appointment.
-  if (data) {
-    await applyAppointmentRevenue(createAdminClient(), {
-      booking: {
-        workspaceId: targetWorkspaceId,
-        accountId: session.accountId,
-        appointmentId: data.id,
-        patientId: data.patient_id ?? null,
-        procedureId,
-        procedureName,
-        amount: snapshotPrice,
-        scheduledAt: data.scheduled_at,
-        source: 'manual',
-      },
-      previousStatus: null,
-      nextStatus: data.status,
-      healthPlan,
+  await applyAppointmentRevenue(createAdminClient(), {
+    booking: {
+      workspaceId: ctx.workspaceId,
+      accountId: ctx.accountId,
+      appointmentId: data.id,
+      patientId: data.patient_id ?? null,
+      procedureId,
+      procedureName,
+      amount: snapshotPrice,
+      scheduledAt: data.scheduled_at,
+      source: 'manual',
+    },
+    previousStatus: null,
+    nextStatus: data.status,
+    healthPlan,
+  })
+
+  // Faturamento TISS: consulta de convênio que já nasce realizada ganha a
+  // guia. Nunca derruba a criação da consulta.
+  if (data.billing_type === 'convenio' && data.status === 'realizado') await ensureGuideSafely(data.id)
+
+  // Paciente que veio de anúncio: avisa a Meta (LeadSubmitted). Best-effort,
+  // nunca lança.
+  if (data.patient_phone && data.status !== 'cancelado') {
+    await queueLeadConversion({
+      accountId: ctx.accountId,
+      patientPhone: data.patient_phone,
+      dedupKey: appointmentDedupKey(data.id),
+      appointmentId: data.id,
     })
-
-    // Faturamento TISS: consulta de convênio que já nasce realizada ganha a
-    // guia. Nunca derruba a criação da consulta.
-    if (data.billing_type === 'convenio' && data.status === 'realizado') await ensureGuideSafely(data.id)
-
-    // Paciente que veio de anúncio: avisa a Meta (LeadSubmitted). Best-effort,
-    // nunca lança.
-    if (data.patient_phone && data.status !== 'cancelado') {
-      await queueLeadConversion({
-        accountId: session.accountId,
-        patientPhone: data.patient_phone,
-        dedupKey: appointmentDedupKey(data.id),
-        appointmentId: data.id,
-      })
-    }
   }
-
-  return NextResponse.json(data, { status: 201 })
 }

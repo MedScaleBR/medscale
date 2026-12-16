@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { normalizeBrazilianPhone } from '@/lib/phone'
 import { createClient, createAdminClient } from '@/lib/supabase/server'
 import { cancelEvent, deleteEvent, updateEvent } from '@/lib/google/calendar'
-import { requireWorkspaceSession } from '@/lib/session/api'
+import { requireModule, requireWorkspaceSession } from '@/lib/session/api'
 import { syncRevenueEntryToAppointmentStatus, applyAppointmentRevenue } from '@/lib/revenue/cycle'
 import { resolveAppointmentBilling } from '@/lib/billing/appointments'
 import { ensureGuideSafely } from '@/lib/billing/guides'
@@ -14,7 +14,21 @@ import {
 } from '@/lib/outsourced/config'
 import { confirmOutsourcedAppointment } from '@/lib/outsourced/confirm'
 import { unitPaymentProblem } from '@/lib/billing/insurer-units'
-import { PRODOCTOR_LOCKED_FIELDS, PRODOCTOR_READONLY_ERROR } from '@/lib/prodoctor/connection'
+import {
+  PRODOCTOR_LOCKED_FIELDS,
+  PRODOCTOR_READONLY_ERROR,
+  getProdoctorUnitState,
+} from '@/lib/prodoctor/connection'
+import { PRODOCTOR_CANCELLED_ERROR, PRODOCTOR_PANEL_STATUSES } from '@/lib/prodoctor/readonly'
+import {
+  PRODOCTOR_CANCEL_FAILED_ERROR,
+  PRODOCTOR_CANCEL_MISMATCH_QUESTION,
+  PRODOCTOR_UNAVAILABLE_CANCEL_ERROR,
+  cancelFromPanel,
+} from '@/lib/prodoctor/panel'
+
+// Cancelar numa unidade com ProDoctor faz 2 chamadas (até 8 s cada) antes de gravar aqui.
+export const maxDuration = 60
 
 // Unidade terceirizada: o evento no Google é só um espaço reservado, então
 // cancelar apaga o evento (cancelEvent o deixaria riscado na agenda do médico).
@@ -83,10 +97,23 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ error: fetchError?.message ?? 'Consulta não encontrada' }, { status: 404 })
   }
 
-  // Espelho do ProDoctor: horário, paciente e status só mudam por lá (notas,
-  // preço, procedimento e convênio continuam editáveis).
-  if (current.prodoctor_paciente_codigo != null && PRODOCTOR_LOCKED_FIELDS.some((f) => f in body)) {
-    return NextResponse.json({ error: PRODOCTOR_READONLY_ERROR }, { status: 400 })
+  // Espelho do ProDoctor: horário e paciente só mudam por lá. A presença
+  // (confirmado/realizado/no_show) fica só aqui; cancelar é pelo DELETE, que
+  // desmarca lá. Consulta já cancelada não muda: o horário foi liberado lá.
+  if (current.prodoctor_paciente_codigo != null) {
+    if (current.status === 'cancelado') {
+      return NextResponse.json({ error: PRODOCTOR_CANCELLED_ERROR }, { status: 400 })
+    }
+    if (PRODOCTOR_LOCKED_FIELDS.some((f) => f in body)) {
+      return NextResponse.json({ error: PRODOCTOR_READONLY_ERROR }, { status: 400 })
+    }
+    if (
+      'status' in body &&
+      body.status !== current.status &&
+      !(PRODOCTOR_PANEL_STATUSES as readonly string[]).includes(body.status)
+    ) {
+      return NextResponse.json({ error: PRODOCTOR_READONLY_ERROR }, { status: 400 })
+    }
   }
 
   // Só a Clara põe a consulta em "Aguardando clínica"; quem já está nesse
@@ -281,7 +308,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   const supabase = await createClient()
   const { data: current, error: fetchError } = await supabase
     .from('appointments')
-    .select('gcal_event_id, status, prodoctor_paciente_codigo')
+    .select('gcal_event_id, status, scheduled_at, prodoctor_local_codigo, prodoctor_usuario_codigo, prodoctor_paciente_codigo')
     .eq('id', id)
     .eq('workspace_id', session.workspaceId)
     .single()
@@ -291,7 +318,10 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   }
 
   if (current.prodoctor_paciente_codigo != null) {
-    return NextResponse.json({ error: PRODOCTOR_READONLY_ERROR }, { status: 400 })
+    const moduleCheck = requireModule(session, 'agenda')
+    if (moduleCheck) return moduleCheck
+    const localOnly = new URL(req.url).searchParams.get('local_only') === '1'
+    return cancelProdoctorAppointment(supabase, session.workspaceId, id, current, localOnly)
   }
 
   if (current.gcal_event_id && current.status !== 'cancelado') {
@@ -321,4 +351,64 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   }
 
   return NextResponse.json({ ok: true, gcal_event_id: data?.gcal_event_id ?? null })
+}
+
+/**
+ * Cancela a consulta espelho: desmarca no ProDoctor primeiro, com os códigos
+ * guardados na consulta (os da conexão podem ter mudado), e só então marca
+ * cancelado aqui. mismatch (a recepção já desmarcou, ou o horário é de outro
+ * paciente) devolve 409 para a tela perguntar; local_only=1 confere de novo lá
+ * antes de cancelar só aqui.
+ */
+async function cancelProdoctorAppointment(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  workspaceId: string,
+  id: string,
+  current: {
+    status: string
+    scheduled_at: string
+    prodoctor_local_codigo: number | null
+    prodoctor_usuario_codigo: number | null
+    prodoctor_paciente_codigo: number | null
+  },
+  localOnly: boolean,
+) {
+  if (current.status === 'cancelado') return NextResponse.json({ ok: true, gcal_event_id: null })
+
+  const admin = createAdminClient()
+  const state = await getProdoctorUnitState(admin, workspaceId)
+  if (state.kind !== 'on' || current.prodoctor_local_codigo == null || current.prodoctor_usuario_codigo == null) {
+    return NextResponse.json({ error: PRODOCTOR_UNAVAILABLE_CANCEL_ERROR }, { status: 503 })
+  }
+
+  const outcome = await cancelFromPanel(admin, state.conn, {
+    id,
+    localCodigo: current.prodoctor_local_codigo,
+    usuarioCodigo: current.prodoctor_usuario_codigo,
+    pacienteCodigo: current.prodoctor_paciente_codigo!,
+    start: new Date(current.scheduled_at),
+  })
+
+  if (outcome === 'failed') return NextResponse.json({ error: PRODOCTOR_CANCEL_FAILED_ERROR }, { status: 502 })
+  if (outcome === 'mismatch' && !localOnly) {
+    return NextResponse.json(
+      { error: PRODOCTOR_CANCEL_MISMATCH_QUESTION, code: 'prodoctor_mismatch' },
+      { status: 409 },
+    )
+  }
+
+  const { error } = await supabase
+    .from('appointments')
+    .update({ status: 'cancelado' })
+    .eq('id', id)
+    .eq('workspace_id', workspaceId)
+  if (error) {
+    console.error(`[prodoctor] painel: desmarcou lá mas não gravou cancelado aqui appointment=${id}`)
+    return NextResponse.json(
+      { error: 'A consulta foi desmarcada no ProDoctor, mas não foi possível salvar aqui. Tente cancelar de novo.' },
+      { status: 500 },
+    )
+  }
+  await syncRevenueEntryToAppointmentStatus(admin, id, 'cancelado')
+  return NextResponse.json({ ok: true, gcal_event_id: null })
 }

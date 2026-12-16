@@ -11,7 +11,7 @@ const AUTH_MESSAGES: Record<string, string> = {
 
 // Só preserva orientações em português sem detalhes internos. Erros de SDKs,
 // banco e exceções recebem o texto da ação; o erro original não é modificado.
-const USER_MESSAGE_START = /^(?:Não|Nao|Informe|Confira|Confirme|Escolha|Selecione|Preencha|Aguarde|Tente|Você|Voce|Sua|Seu|Este|Esta|Esse|Essa|Já|Ja|E-mail|As senhas|A senha|O paciente|O telefone|O nome|O valor|O convite|O e-mail|A conta|A consulta|A unidade|A conexão|A Meta|Nenhum|Nenhuma|Convite criado|Dê um nome|Permita|Microfone|Gravação|Tempo máximo)(?=\s|$|[.,:!?])/i
+const USER_MESSAGE_START = /^(?:Não|Nao|Informe|Confira|Confirme|Escolha|Selecione|Preencha|Aguarde|Tente|Você|Voce|Sua|Seu|Este|Esta|Esse|Essa|Já|Ja|E-mail|As senhas|A senha|O paciente|O telefone|O nome|O valor|O convite|O e-mail|A conta|A consulta|O horário|A unidade|A conexão|A Meta|Nenhum|Nenhuma|Convite criado|Dê um nome|Permita|Microfone|Gravação|Tempo máximo)(?=\s|$|[.,:!?])/i
 const TECHNICAL_DETAILS = /(?:\b(?:Error|TypeError|SyntaxError|RangeError|Exception|SOAP|SOAPValidationError|Claude|OpenAI|Postgres|PostgREST|Supabase|SQL|SDK|SMTP|stack|constraint|violates|invalid|invalid_grant|account|workspace|owner|payload|undefined|null|fetch|HTTP|HTTPS|permission denied|relation|table|column|syntax|request|response|forbidden|unauthorized|ECONNREFUSED|ETIMEDOUT)\b|\w+_\w+|\bat\s+\S+\s*\(|https?:\/\/|\{\s*"|\n|\r)/i
 
 function errorText(error: unknown): string | null {

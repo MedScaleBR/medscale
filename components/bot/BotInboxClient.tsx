@@ -211,6 +211,7 @@ export function BotInboxClient({ initialConversations }: { initialConversations:
         {selected ? (
           <ConversationDetail
             conversationId={selected.id}
+            workspaceId={selected.workspace_id ?? null}
             patientPhone={selected.patient_phone}
             patientName={selected.patient_name}
             patientWhatsAppName={selected.patient_whatsapp_name}

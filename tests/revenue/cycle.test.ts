@@ -247,6 +247,45 @@ describe('applyAppointmentRevenue', () => {
   })
 })
 
+describe('applyAppointmentRevenue: falta corrigida', () => {
+  const booking = {
+    workspaceId: 'w1', accountId: 'acc1', appointmentId: APPT, patientId: 'p1',
+    procedureId: null, procedureName: null, amount: 400,
+    scheduledAt: '2025-09-15T17:00:00.000Z', source: 'manual' as const,
+  }
+
+  it('no_show → realizado reabre a previsão cancelada pela falta e a promove', async () => {
+    const supabase = mock({
+      accounts: { select: { data: { modules: ['revenue_cycle'] } } },
+      revenue_entries: { select: { data: { id: 'r1' } } },
+    })
+    await applyAppointmentRevenue(supabase.client as never, { booking, previousStatus: 'no_show', nextStatus: 'realizado' })
+
+    const [reopen, promote] = supabase.callsTo('revenue_entries', 'update')
+    expect(reopen.payload).toEqual({ payment_status: 'pending' })
+    expect(filterValue(reopen, 'eq', 'appointment_id')).toBe(APPT)
+    expect(filterValue(reopen, 'eq', 'payment_status')).toBe('cancelled')
+    expect(promote.payload).toEqual({ payment_status: 'realized' })
+    expect(supabase.callsTo('revenue_entries', 'insert')).toHaveLength(0)
+  })
+
+  it('no_show → cancelado não reabre nada', async () => {
+    const supabase = mock()
+    await applyAppointmentRevenue(supabase.client as never, { booking, previousStatus: 'no_show', nextStatus: 'cancelado' })
+    const updates = supabase.callsTo('revenue_entries', 'update').map((c) => c.payload)
+    expect(updates).toEqual([{ payment_status: 'cancelled' }])
+  })
+
+  it('outras transições não reabrem previsão cancelada', async () => {
+    const supabase = mock()
+    await applyAppointmentRevenue(supabase.client as never, {
+      booking: { ...booking, amount: null }, previousStatus: 'agendado', nextStatus: 'realizado',
+    })
+    const updates = supabase.callsTo('revenue_entries', 'update').map((c) => c.payload)
+    expect(updates).toEqual([{ payment_status: 'realized' }])
+  })
+})
+
 describe('saoPauloDayRange / saoPauloMonthRange', () => {
   it('dia: [00:00, 24:00) no fuso BRT como instantes UTC', () => {
     const r = saoPauloDayRange('2026-03-15')

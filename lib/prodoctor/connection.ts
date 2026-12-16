@@ -13,36 +13,69 @@ export interface ProdoctorConnection extends ProdoctorCredentials {
   particularConvenioCodigo: number | null
 }
 
+export type ProdoctorUnitState =
+  | { kind: 'off' } // sem conexão ou desligada: fluxo atual
+  | { kind: 'unavailable' } // ligada, mas incompleta, ilegível ou erro de leitura
+  | { kind: 'on'; conn: ProdoctorConnection }
+
+/** Tabela ausente (migration pendente): Postgres 42P01 ou PostgREST PGRST205. */
+function isMissingTable(error: { code?: string; message?: string }): boolean {
+  if (error.code === '42P01' || error.code === 'PGRST205') return true
+  return /does not exist|schema cache/i.test(error.message ?? '')
+}
+
+/**
+ * Estado do ProDoctor numa unidade. Diferente de loadProdoctorConnection,
+ * separa "desligada" (off: fluxo normal) de "ligada mas sem como usar"
+ * (unavailable: nunca cair no fluxo sem ProDoctor). Nunca lança.
+ * Só com o client admin: quem chama confere antes o acesso à unidade.
+ */
+export async function getProdoctorUnitState(
+  supabase: SupabaseAdmin,
+  workspaceId: string,
+): Promise<ProdoctorUnitState> {
+  try {
+    const { data, error } = await supabase
+      .from('prodoctor_connections')
+      .select('enabled, api_key_enc, api_password_enc, local_codigo, usuario_codigo, particular_convenio_codigo')
+      .eq('workspace_id', workspaceId)
+      .maybeSingle()
+    if (error) return isMissingTable(error as { code?: string; message?: string }) ? { kind: 'off' } : { kind: 'unavailable' }
+    if (!data || !data.enabled) return { kind: 'off' }
+    if (data.local_codigo == null || data.usuario_codigo == null) return { kind: 'unavailable' }
+    let apiKey: string
+    let apiPassword: string
+    try {
+      apiKey = decryptToken(data.api_key_enc)
+      apiPassword = decryptToken(data.api_password_enc)
+    } catch {
+      // chave de criptografia rotacionada ou valor corrompido
+      return { kind: 'unavailable' }
+    }
+    return {
+      kind: 'on',
+      conn: {
+        workspaceId,
+        enabled: true,
+        apiKey,
+        apiPassword,
+        localCodigo: data.local_codigo,
+        usuarioCodigo: data.usuario_codigo,
+        particularConvenioCodigo: data.particular_convenio_codigo,
+      },
+    }
+  } catch {
+    return { kind: 'unavailable' }
+  }
+}
+
 /** Conexão ligada e completa, decriptada; null se não existe, desligada, incompleta, tabela ausente ou segredo ilegível. */
 export async function loadProdoctorConnection(
   supabase: SupabaseAdmin,
   workspaceId: string,
 ): Promise<ProdoctorConnection | null> {
-  const { data, error } = await supabase
-    .from('prodoctor_connections')
-    .select('enabled, api_key_enc, api_password_enc, local_codigo, usuario_codigo, particular_convenio_codigo')
-    .eq('workspace_id', workspaceId)
-    .maybeSingle()
-  if (error || !data) return null
-  if (!data.enabled || data.local_codigo == null || data.usuario_codigo == null) return null
-  let apiKey: string
-  let apiPassword: string
-  try {
-    apiKey = decryptToken(data.api_key_enc)
-    apiPassword = decryptToken(data.api_password_enc)
-  } catch {
-    // chave de criptografia rotacionada ou valor corrompido: trata como sem conexão
-    return null
-  }
-  return {
-    workspaceId,
-    enabled: true,
-    apiKey,
-    apiPassword,
-    localCodigo: data.local_codigo,
-    usuarioCodigo: data.usuario_codigo,
-    particularConvenioCodigo: data.particular_convenio_codigo,
-  }
+  const state = await getProdoctorUnitState(supabase, workspaceId)
+  return state.kind === 'on' ? state.conn : null
 }
 
 /** Registra o resultado da última chamada. Nunca lança. */

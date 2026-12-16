@@ -1,5 +1,5 @@
 import { resolveActiveSession } from '@/lib/session/server'
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient, createClient } from '@/lib/supabase/server'
 import { reconcileAccountCalendars } from '@/lib/google/reconcile'
 import { hasTissIdentity } from '@/lib/billing/insurer'
 import { AgendaClient } from '@/components/agenda/AgendaClient'
@@ -25,6 +25,19 @@ export default async function AgendaPage() {
     .eq('account_id', session.accountId)
     .eq('is_active', true)
     .order('display_order')
+
+  // Unidades com ProDoctor ligado: o modal marca lá. prodoctor_connections não
+  // tem policy (service role); só o workspace_id das unidades que o usuário já
+  // vê sai daqui. Tabela ausente (migration pendente) = nenhuma.
+  const visibleIds = (workspaceRows ?? []).map((w) => w.id)
+  const { data: prodoctorRows, error: prodoctorError } = visibleIds.length
+    ? await createAdminClient()
+        .from('prodoctor_connections')
+        .select('workspace_id')
+        .in('workspace_id', visibleIds)
+        .eq('enabled', true)
+    : { data: [], error: null }
+  const prodoctorIds = new Set(prodoctorError ? [] : (prodoctorRows ?? []).map((r) => r.workspace_id))
 
   // Catálogo de procedimentos para o seletor do modal — por unidade (o preço
   // pode variar entre unidades). Só quando o ciclo de receita está ativo.
@@ -67,6 +80,7 @@ export default async function AgendaPage() {
     id: w.id,
     name: w.name,
     accepts_private: w.accepts_private,
+    uses_prodoctor: prodoctorIds.has(w.id),
     insurer_ids: insurerRows.filter((i) => !i.workspace_ids || i.workspace_ids.includes(w.id)).map((i) => i.id),
     health_plans: insurerRows.filter((i) => !i.workspace_ids || i.workspace_ids.includes(w.id)).map((i) => i.name),
   }))

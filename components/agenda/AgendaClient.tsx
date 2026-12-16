@@ -9,6 +9,7 @@ import type { InsurerOption } from '@/components/billing/PatientInsurances'
 import type { Database } from '@/types/database'
 import type { BusyBlock } from '@/lib/google/reconcile'
 import { friendlyErrorMessage } from '@/lib/friendly-errors'
+import { AgendaApiError } from './api-error'
 
 type Appointment = Database['public']['Tables']['appointments']['Row']
 
@@ -19,6 +20,12 @@ export interface WorkspaceOption {
   accepts_private?: boolean
   insurer_ids?: string[]
   health_plans?: string[]
+  /** Unidade com ProDoctor ligado: nova consulta é marcada lá. */
+  uses_prodoctor?: boolean
+}
+
+function workspaceHeader(workspaceId: string | null | undefined): Record<string, string> {
+  return workspaceId ? { 'x-workspace-id': workspaceId } : {}
 }
 
 function toIso(datetimeLocal: string) {
@@ -82,13 +89,17 @@ export function AgendaClient({
         price: values.price ? Number(values.price) : null,
         procedure_id: values.procedure_id || null,
         health_plan: values.health_plan || null,
+        // Só usado em unidade com ProDoctor (exigido lá).
+        birth_date: values.birth_date || null,
         ...billingBody(values),
       }),
     })
-    const json = await res.json()
+    const json = await res.json().catch(() => ({}))
     if (!res.ok) {
-      setError(json.error ?? 'Não foi possível criar a consulta.')
-      throw new Error(json.error)
+      const message = json.error ?? 'Não foi possível criar a consulta.'
+      // Unidade com ProDoctor: o modal mostra o erro e continua aberto.
+      if (!values.prodoctor) setError(message)
+      throw new AgendaApiError(message, res.status, json.code ?? null)
     }
     setAppointments((prev) => [...prev, json])
     trackAppointmentCreatedManual(analyticsBase)
@@ -97,9 +108,10 @@ export function AgendaClient({
   const handleUpdate = async (id: string, values: AppointmentFormValues) => {
     setError(null)
     const prevStatus = appointments.find((a) => a.id === id)?.status
-    // Consulta do ProDoctor: paciente, horário e status não vão no corpo (a API recusaria).
+    // Consulta do ProDoctor: paciente e horário não vão no corpo (a API recusaria);
+    // o status vai, para registrar a presença.
     const locked = values.prodoctor_readonly
-      ? {}
+      ? { status: values.status }
       : {
           patient_name: values.patient_name,
           patient_phone: values.patient_phone,
@@ -109,7 +121,8 @@ export function AgendaClient({
         }
     const res = await fetch(`/api/appointments/${id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      // A agenda mostra todas as unidades; a rota procura a consulta na unidade do header.
+      headers: { 'Content-Type': 'application/json', ...workspaceHeader(values.workspace_id) },
       body: JSON.stringify({
         ...locked,
         type: values.type,
@@ -120,10 +133,10 @@ export function AgendaClient({
         ...billingBody(values),
       }),
     })
-    const json = await res.json()
+    const json = await res.json().catch(() => ({}))
     if (!res.ok) {
       setError(json.error ?? 'Não foi possível atualizar a consulta.')
-      throw new Error(json.error)
+      throw new AgendaApiError(json.error ?? 'Não foi possível atualizar a consulta.', res.status, json.code ?? null)
     }
     setAppointments((prev) => prev.map((a) => (a.id === id ? json : a)))
     if (prevStatus && json.status && prevStatus !== json.status) {
@@ -135,13 +148,20 @@ export function AgendaClient({
     }
   }
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (id: string, opts?: { localOnly?: boolean }) => {
     setError(null)
-    const res = await fetch(`/api/appointments/${id}`, { method: 'DELETE' })
+    const appt = appointments.find((a) => a.id === id)
+    const query = opts?.localOnly ? '?local_only=1' : ''
+    const res = await fetch(`/api/appointments/${id}${query}`, {
+      method: 'DELETE',
+      headers: workspaceHeader(appt?.workspace_id),
+    })
     if (!res.ok) {
-      const json = await res.json()
-      setError(json.error ?? 'Não foi possível cancelar a consulta.')
-      throw new Error(json.error)
+      const json = await res.json().catch(() => ({}))
+      const message = json.error ?? 'Não foi possível cancelar a consulta.'
+      // Consulta do ProDoctor: o modal mostra o erro (ou a pergunta do mismatch).
+      if (appt?.prodoctor_paciente_codigo == null) setError(message)
+      throw new AgendaApiError(message, res.status, json.code ?? null)
     }
     setAppointments((prev) => prev.map((a) => (a.id === id ? { ...a, status: 'cancelado' } : a)))
   }

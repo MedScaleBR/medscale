@@ -152,3 +152,21 @@ describe('findOrCreateProdoctorPatient', () => {
     await expect(findOrCreateProdoctorPatient(asAdmin(m), conn, input)).resolves.toEqual({ kind: 'created', codigo: 5 })
   })
 })
+
+describe('findOrCreateProdoctorPatient sem cadastro na MedScale (patientId null)', () => {
+  it('não lê nem grava prodoctor_patients; a busca por telefone + nome + nascimento continua', async () => {
+    const m = createSupabaseMock()
+    api({ phone: [paciente(41, 'João da Silva', '20/05/1990')] })
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, { ...input, patientId: null, cpf: null })
+    expect(r).toEqual({ kind: 'found', codigo: 41 })
+    expect(m.callsTo('prodoctor_patients')).toHaveLength(0)
+  })
+
+  it('cria no ProDoctor sem gravar vínculo', async () => {
+    const m = createSupabaseMock()
+    api({ novo: 77 })
+    const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, { ...input, patientId: null, cpf: null })
+    expect(r).toEqual({ kind: 'created', codigo: 77 })
+    expect(m.callsTo('prodoctor_patients')).toHaveLength(0)
+  })
+})
