@@ -368,10 +368,9 @@ export async function planEffects(
   let bookingNotOpen: { unitName: string; openUntil: string } | null = null
   if (!externalBookingBlocked && markers.confirmedDate !== null && bookingUnitForDays) {
     const date = saoPauloDate(markers.confirmedDate)
-    // Unidade ProDoctor: o expediente e os bloqueios da MedScale não valem — o
-    // ProDoctor é a agenda oficial e os horários livres dele já os refletem.
-    // A agenda aberta até continua valendo.
-    if (!bookingUnitForDays.prodoctorEnabled && !attendsOn(bookingUnitForDays, date)) {
+    // Vale também para a unidade ProDoctor: o dia precisa ser de atendimento na
+    // MedScale, mesmo que apareça livre lá.
+    if (!attendsOn(bookingUnitForDays, date)) {
       console.warn(`[working-days] AGENDAMENTO_CONFIRMADO em dia sem atendimento workspace=${bookingUnitForDays.id}`)
       effects.push({ kind: 'ignored_marker', marker: 'AGENDAMENTO_CONFIRMADO', reason: 'closed_day', workspace_id: bookingUnitForDays.id })
       closedDay = { unitName: bookingUnitForDays.name, days: bookingUnitForDays.workingDays!, unit: bookingUnitForDays, date }
@@ -530,7 +529,7 @@ export async function planEffects(
   if (markers.waitlistDesired && ctx.waitlistEnabled && !markers.confirmedDate && patient) {
     const waitlistUnitId = validMarkerUnit(markers.unitId) ?? ctx.currentUnitId ?? singleUnitId
     const waitlistUnit = waitlistUnitId ? unitById.get(waitlistUnitId) : undefined
-    if (waitlistUnit && !waitlistUnit.prodoctorEnabled && !attendsOn(waitlistUnit, markers.waitlistDesired.date)) {
+    if (waitlistUnit && !attendsOn(waitlistUnit, markers.waitlistDesired.date)) {
       // A vaga nunca vai abrir: a unidade não atende nesse dia.
       console.warn(`[working-days] LISTA_ESPERA em dia sem atendimento workspace=${waitlistUnit.id}`)
       effects.push({ kind: 'ignored_marker', marker: 'LISTA_ESPERA', reason: 'closed_day', workspace_id: waitlistUnit.id })

@@ -85,7 +85,7 @@ describe('expediente por local', () => {
     const page = await UnitPage({ params: Promise.resolve({ id: 'w2' }) })
     const html = renderToStaticMarkup(page)
     expect(html).toContain(
-      'Os horários e os dias que a Clara oferece nesta unidade vêm do ProDoctor. O expediente abaixo não é usado enquanto o ProDoctor estiver ligado.'
+      'A Clara só oferece horários que estejam livres no ProDoctor e também dentro do expediente abaixo.'
     )
   })
 

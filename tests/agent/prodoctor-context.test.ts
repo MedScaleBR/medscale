@@ -10,7 +10,9 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 const getFreeSlotsByDayForBot = vi.hoisted(() => vi.fn(async (): Promise<Record<string, string[]>> => ({ '2026-12-09': ['08:00'] })))
+const getAttendanceSlotsByDay = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/google/availability', () => ({
+  getAttendanceSlotsByDay,
   getFreeSlotsByDayForBot,
   getFreeSlotsForBot: vi.fn(async () => []),
   isSlotAvailable: vi.fn(async () => true),
@@ -33,6 +35,8 @@ const CONN = {
   workspaceId: 'w-pd', enabled: true, apiKey: 'k', apiPassword: 'p',
   localCodigo: 3, usuarioCodigo: 7, particularConvenioCodigo: null,
 }
+
+const ATTENDANCE = { '2026-12-10': ['09:00', '09:30'] }
 
 const BOT_CONFIG = { acceptsPrivate: true } as BotConfig
 
@@ -75,6 +79,7 @@ function context(units: UnitContext[]) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  getAttendanceSlotsByDay.mockResolvedValue(ATTENDANCE)
   g.supabase = createSupabaseMock()
 })
 
@@ -142,7 +147,7 @@ describe('buildAgentContext — ProDoctor', () => {
     expect(ctx.freeSlotsByUnit.w2).toEqual({ '2026-12-09': ['08:00'] })
     expect(ctx.prodoctorUnavailableUnitIds).toEqual([])
     expect(loadProdoctorConnection).toHaveBeenCalledWith(expect.anything(), 'w-pd')
-    expect(getProdoctorFreeSlotsByDay).toHaveBeenCalledWith(expect.anything(), CONN, NOW, { maxDays: 4, openUntil: '2027-01-31' })
+    expect(getProdoctorFreeSlotsByDay).toHaveBeenCalledWith(expect.anything(), CONN, NOW, { maxDays: 4, openUntil: '2027-01-31', attendance: ATTENDANCE })
     expect(getFreeSlotsByDayForBot).toHaveBeenCalledTimes(1)
     expect(getFreeSlotsByDayForBot.mock.calls[0]).toEqual(['w2', NOW, expect.anything()])
     expect(recordProdoctorResult).not.toHaveBeenCalled()
@@ -171,6 +176,19 @@ describe('buildAgentContext — ProDoctor', () => {
     expect(getProdoctorFreeSlotsByDay).not.toHaveBeenCalled()
     expect(getFreeSlotsByDayForBot).not.toHaveBeenCalled()
   })
+
+  it('expediente ilegível: não oferece nada e não culpa o ProDoctor', async () => {
+    loadProdoctorConnection.mockResolvedValue(CONN)
+    getAttendanceSlotsByDay.mockRejectedValue(new Error('db down'))
+
+    const ctx = await context([unit('w-pd', { prodoctorEnabled: true })])
+
+    expect(ctx.freeSlotsByUnit['w-pd']).toEqual({})
+    expect(ctx.prodoctorUnavailableUnitIds).toEqual(['w-pd'])
+    expect(getProdoctorFreeSlotsByDay).not.toHaveBeenCalled()
+    expect(recordProdoctorResult).not.toHaveBeenCalled()
+  })
+
   it('falha ao carregar a conexão marca a unidade indisponível sem derrubar o contexto', async () => {
     loadProdoctorConnection.mockRejectedValue(new Error('db down'))
 

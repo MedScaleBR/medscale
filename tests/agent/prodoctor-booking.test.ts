@@ -16,7 +16,10 @@ vi.mock('@/lib/whatsapp/send', async () => {
 vi.mock('@/lib/crypto', () => ({ decryptToken: (t: string) => `decrypted:${t}`, encryptToken: (t: string) => t }))
 vi.mock('@/lib/google/availability', async () => {
   const h = await import('../helpers/agent-harness')
-  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getFreeSlotsByDayForBot: h.getFreeSlotsByDayForBot, isSlotAvailable: h.isSlotAvailable }
+  return {
+    getFreeSlotsForBot: h.getFreeSlotsForBot, getFreeSlotsByDayForBot: h.getFreeSlotsByDayForBot, isSlotAvailable: h.isSlotAvailable,
+    getAttendanceSlotsByDay: pd.getAttendanceSlotsByDay, isAttendanceSlot: pd.isAttendanceSlot,
+  }
 })
 vi.mock('@/lib/google/auth', async () => {
   const h = await import('../helpers/agent-harness')
@@ -45,6 +48,8 @@ const pd = vi.hoisted(() => ({
   recordProdoctorResult: vi.fn(async () => undefined),
   escalateProdoctorFailure: vi.fn(async () => undefined),
   getProdoctorFreeSlotsByDay: vi.fn(),
+  getAttendanceSlotsByDay: vi.fn(),
+  isAttendanceSlot: vi.fn(),
 }))
 vi.mock('@/lib/prodoctor/booking', () => ({ bookOnProdoctor: pd.bookOnProdoctor, cancelOnProdoctor: pd.cancelOnProdoctor }))
 vi.mock('@/lib/prodoctor/connection', () => ({
@@ -119,6 +124,8 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     pd.loadProdoctorConnection.mockResolvedValue({ ...CONN })
     pd.loadProdoctorInsurerMap.mockResolvedValue(new Map([[INSURER, 55]]))
     pd.getProdoctorFreeSlotsByDay.mockResolvedValue({ '2026-12-16': ['09:00'] })
+    pd.getAttendanceSlotsByDay.mockResolvedValue({ '2026-12-16': ['09:00'] })
+    pd.isAttendanceSlot.mockResolvedValue(true)
     pd.bookOnProdoctor.mockResolvedValue({ ok: true, pacienteCodigo: 501 })
     pd.cancelOnProdoctor.mockResolvedValue({ ok: true })
     state.googleConnected = true
@@ -158,18 +165,42 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     expect(lastSentMessage()).toBe('Consulta confirmada!')
   })
 
-  it('horário do ProDoctor num dia fora do expediente da MedScale é marcado', async () => {
-    // Expediente na MedScale só às segundas, com a data do SLOT (quarta) bloqueada:
-    // o ProDoctor é a agenda oficial e o Livres dele já reflete isso.
-    state.units = [{ ...state.units[0], workingDays: [1], blockedDates: ['2026-12-16'] }]
+  it('dia livre no ProDoctor mas sem atendimento na MedScale não é marcado', async () => {
+    // Expediente na MedScale às segundas e sextas; o SLOT é uma quarta.
+    state.units = [{ ...state.units[0], workingDays: [1, 5] }]
     const supabase = setup()
     state.claudeResponses = [PARTICULAR_OK]
 
     await processIncomingMessage(PARAMS)
 
-    expect(pd.bookOnProdoctor).toHaveBeenCalledTimes(1)
-    expect(supabase.callsTo('appointments', 'insert')).toHaveLength(1)
-    expect(lastSentMessage()).toBe('Consulta confirmada!')
+    expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
+    expect(supabase.callsTo('appointments', 'insert')).toHaveLength(0)
+    expect(lastSentMessage()).toContain('atende só às segundas e sextas')
+  })
+
+  it('horário fora do expediente da MedScale não é marcado', async () => {
+    pd.isAttendanceSlot.mockResolvedValue(false)
+    const supabase = setup()
+    state.claudeResponses = [PARTICULAR_OK]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(pd.isAttendanceSlot).toHaveBeenCalledWith('w1', new Date(SLOT))
+    expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
+    expect(supabase.callsTo('appointments', 'insert')).toHaveLength(0)
+    expect(lastSentMessage()).toBe(BOOKING_FAILED_MESSAGE)
+  })
+
+  it('sem conseguir ler o expediente não marca e chama a equipe', async () => {
+    pd.isAttendanceSlot.mockRejectedValue(new Error('db'))
+    setup()
+    state.claudeResponses = [PARTICULAR_OK]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
+    expect(pd.escalateProdoctorFailure).toHaveBeenCalledTimes(1)
+    expect(lastSentMessage()).toBe(PRODOCTOR_FAILED_MESSAGE)
   })
 
   it('agenda aberta até continua valendo na unidade ProDoctor', async () => {

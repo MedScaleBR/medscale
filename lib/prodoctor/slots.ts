@@ -99,13 +99,14 @@ async function writeCache(supabase: SupabaseAdmin, workspaceId: string, now: Dat
 /**
  * { 'AAAA-MM-DD': ['HH:mm', ...] } a partir de amanhã (fuso SP), até `maxDays` dias com vaga,
  * sem passar de `openUntil` (null = sem limite) nem de botSlotsLookaheadDays(). Usa cache de 2 min.
+ * `attendance`: horários de atendimento da MedScale; com ele, só fica o que está nos dois.
  * Lança erros do cliente (quem chama registra o resultado).
  */
 export async function getProdoctorFreeSlotsByDay(
   supabase: SupabaseAdmin,
   conn: ProdoctorConnection,
   now: Date,
-  opts: { maxDays: number; openUntil: string | null },
+  opts: { maxDays: number; openUntil: string | null; attendance?: Record<string, string[]> },
 ): Promise<Record<string, string[]>> {
   const today = format(new TZDate(now, TZ), 'yyyy-MM-dd')
   const from = addDaysToDate(today, 1)
@@ -121,9 +122,13 @@ export async function getProdoctorFreeSlotsByDay(
 
   const result: Record<string, string[]> = {}
   for (const day of Object.keys(cache.byDay).sort()) {
-    if (day < from || day > to || cache.byDay[day].length === 0) continue
+    if (day < from || day > to) continue
+    const free = opts.attendance
+      ? cache.byDay[day].filter((hm) => opts.attendance![day]?.includes(hm))
+      : cache.byDay[day]
+    if (free.length === 0) continue
     if (Object.keys(result).length >= opts.maxDays) break
-    result[day] = cache.byDay[day]
+    result[day] = free
   }
   return result
 }
