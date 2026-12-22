@@ -184,14 +184,18 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
   })
 
   it('Clara sem emitir o SEXO: não pergunta ao paciente, segue para o ProDoctor', async () => {
-    setup({ patients: { select: { data: { ...COMPLETE_PATIENT, sex: null } }, update: { data: null } } })
+    const supabase = setup({ patients: { select: { data: { ...COMPLETE_PATIENT, sex: null } }, update: { data: null } } })
     state.claudeResponses = [PARTICULAR_OK]
 
     await processIncomingMessage(PARAMS)
 
-    // Quem já tem cadastro lá não precisa do sexo; cadastro novo sem ele vai para a equipe.
-    expect(pd.bookOnProdoctor.mock.calls[0][2].patient.sex).toBeNull()
+    const { patient } = pd.bookOnProdoctor.mock.calls[0][2]
+    expect(patient.sex).toBeNull()
     expect(lastSentMessage()).toBe('Consulta confirmada!')
+    // Cadastro novo: o sistema deduz pelo nome e guarda.
+    state.claudeResponses = ['feminino']
+    expect(await patient.inferSex()).toBe('feminino')
+    expect(supabase.callsTo('patients', 'update').map((c) => c.payload)).toContainEqual({ sex: 'feminino' })
   })
 
   it('SEXO informado é gravado, vai para o ProDoctor e não aparece para o paciente', async () => {
