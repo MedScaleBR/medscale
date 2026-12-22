@@ -1037,6 +1037,7 @@ async function bookAppointmentIn(
       workspaceId: bookingUnitId,
       conversationId,
       detail: 'A consulta foi marcada no ProDoctor, mas não foi gravada na agenda do MedScale.',
+      requestedStart: scheduledAt,
     })
     return 'ok'
   }
@@ -1121,7 +1122,13 @@ async function bookOnProdoctorUnit(
   const { supabase, conversationId } = io
   const unitId = effect.workspace_id
   const fail = async (detail: string) => {
-    await escalateProdoctorFailure({ accountId: ctx.accountId, workspaceId: unitId, conversationId, detail })
+    await escalateProdoctorFailure({
+      accountId: ctx.accountId,
+      workspaceId: unitId,
+      conversationId,
+      detail,
+      requestedStart: new Date(effect.start),
+    })
     return { kind: 'prodoctor_failed' as const }
   }
 

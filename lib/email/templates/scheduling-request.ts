@@ -10,7 +10,7 @@ export interface SchedulingRequestEmailParams {
   hasCardPhoto: boolean
 }
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -20,7 +20,7 @@ function escapeHtml(value: string): string {
 }
 
 // Sem caracteres de controle (CR/LF quebrariam o Subject) e com tamanho limitado.
-function sanitizeText(value: string, maxLen = 200): string {
+export function sanitizeText(value: string, maxLen = 200): string {
   let out = ''
   for (const ch of value) {
     const code = ch.codePointAt(0) ?? 0
