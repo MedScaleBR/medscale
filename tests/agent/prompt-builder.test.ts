@@ -431,6 +431,23 @@ describe('buildDynamicSystemPrompt — unidade ProDoctor', () => {
     expect(prompt.split(AVISO)).toHaveLength(2)
   })
 
+  it('agenda ilegível não vira "sem horários" nem lista de espera', () => {
+    const unit = { ...UNIT, prodoctorEnabled: true, prodoctorUnavailable: true, bookingOpenUntil: '2027-01-31' }
+    const prompt = build({}, { units: [unit], freeSlotsByUnit: {}, waitlistEnabled: true })
+    expect(prompt).toContain('Não foi possível ler os horários desta unidade agora')
+    expect(prompt).not.toContain('Sem horários disponíveis nos próximos dias.')
+    expect(prompt).not.toContain('ou a lista de espera para a data que ele queria')
+  })
+
+  it('com várias unidades, só a ilegível muda', () => {
+    const prompt = build({}, {
+      units: [{ ...UNIT, prodoctorEnabled: true, prodoctorUnavailable: true }, { ...UNIT, id: 'w2', name: 'Sul' }],
+      freeSlotsByUnit: {},
+    })
+    expect(prompt.split('Não foi possível ler os horários desta unidade agora')).toHaveLength(2)
+    expect(prompt.split('Sem horários disponíveis nos próximos dias.')).toHaveLength(2)
+  })
+
   it('sem a flag, nenhum aviso', () => {
     for (const units of [[UNIT], [{ ...UNIT, prodoctorUnavailable: false }]]) {
       expect(build({}, { units })).not.toContain('Agenda indisponível agora')

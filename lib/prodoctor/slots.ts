@@ -26,12 +26,21 @@ interface SlotsCache {
   byDay: Record<string, string[]>
 }
 
+// O swagger diz "até 5000" e trata turnos e dias como opcionais, mas a API real
+// recusa acima de 1000 e exige ao menos um turno e um dia da semana. Pedimos
+// todos: quem limita os dias e horários é a agenda do ProDoctor.
+const LIVRES_FILTER = {
+  quantidade: 1000,
+  turnos: { manha: true, tarde: true, noite: true },
+  diasNaSemana: { domingo: true, segunda: true, terca: true, quarta: true, quinta: true, sexta: true, sabado: true },
+}
+
 /** Busca o período no ProDoctor: { 'AAAA-MM-DD': ['HH:mm', ...] }, ordenado e sem duplicatas. */
 async function fetchSlots(conn: ProdoctorConnection, from: string, to: string): Promise<Record<string, string[]>> {
   const payload = await prodoctorRequest<{ agendamentos?: LivresItem[] } | null>(
     conn, 'POST', '/api/v1/Agenda/Livres',
     {
-      quantidade: 5000,
+      ...LIVRES_FILTER,
       periodo: { dataInicial: toProdoctorDate(from), dataFinal: toProdoctorDate(to) },
       usuario: { codigo: conn.usuarioCodigo },
       localProDoctor: { codigo: conn.localCodigo },

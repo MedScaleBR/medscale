@@ -38,7 +38,12 @@ describe('getProdoctorFreeSlotsByDay', () => {
     const r = await getProdoctorFreeSlotsByDay(asAdmin(createSupabaseMock()), conn, NOW, { maxDays: 2, openUntil: null })
     expect(r).toEqual({ '2026-12-09': ['09:00', '14:00'], '2026-12-10': ['10:00'] })
     const body = JSON.parse(String((spy.mock.calls[0][1] as RequestInit).body))
-    expect(body.quantidade).toBe(5000)
+    // Regras da API real (mais estritas que o swagger).
+    expect(body.quantidade).toBe(1000)
+    expect(body.turnos).toEqual({ manha: true, tarde: true, noite: true })
+    expect(body.diasNaSemana).toEqual({
+      domingo: true, segunda: true, terca: true, quarta: true, quinta: true, sexta: true, sabado: true,
+    })
     expect(body.periodo.dataInicial).toBe('09/12/2026')
     expect(body.usuario).toEqual({ codigo: 7 })
     expect(body.localProDoctor).toEqual({ codigo: 3 })
