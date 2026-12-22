@@ -107,7 +107,7 @@ export function parseIsoBirthDate(raw: string, now: Date = new Date()): string |
   return parseBirthDate(`${m[3]}/${m[2]}/${m[1]}`, now)
 }
 
-/** Sexo como o cadastro da clínica aceita. A Clara deduz pelo nome ou pergunta; aqui só valida o valor. */
+/** Sexo como o cadastro da clínica aceita. A Clara deduz pelo nome; aqui só valida o valor. */
 export function parseSex(raw: unknown): PatientSex | null {
   if (typeof raw !== 'string') return null
   const value = raw.trim().toLowerCase().replace(/[.!]+$/, '')

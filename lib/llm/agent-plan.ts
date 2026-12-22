@@ -305,7 +305,7 @@ export async function planEffects(
   // Dados da coleta por unidade (workspaces.intake_fields). Só guarda o que
   // alguma unidade da account pede — CPF nunca é guardado sem unidade com 'cpf'.
   // Motivo e preferência valem só para esta resposta.
-  const intake = { sex: null as string | null, cardNumber: null as string | null, cpf: null as string | null, email: null as string | null, reason: null as string | null, preference: null as string | null }
+  const intake = { cardNumber: null as string | null, cpf: null as string | null, email: null as string | null, reason: null as string | null, preference: null as string | null }
   if (ctx.collectedFieldsAnywhere.size > 0 && patient) {
     const parse = (field: IntakeField, marker: string, rawValue: string | null, fn: (v: string) => string | null) => {
       if (!ctx.collectedFieldsAnywhere.has(field) || !rawValue) return null
@@ -332,7 +332,6 @@ export async function planEffects(
     if (cpf && cpf !== stored?.cpf) effects.push({ kind: 'save_patient_field', field: 'cpf', value: cpf })
     if (email && email !== stored?.email) effects.push({ kind: 'save_patient_field', field: 'email', value: email })
 
-    intake.sex = sex ?? storedSex
     intake.cardNumber = card ?? stored?.insurance_card_number ?? null
     intake.cpf = cpf ?? stored?.cpf ?? null
     intake.email = email ?? stored?.email ?? null
@@ -461,7 +460,6 @@ export async function planEffects(
           ? missingIntakeFields(bookingIntakeFields, {
               fullName: patient?.full_name ?? null,
               birthDate: patient?.birth_date ?? null,
-              sex: intake.sex,
               insuranceResolved: true, // chegar aqui já é convênio resolvido
               particular: !selectedInsurer,
               cardNumber: intake.cardNumber,
@@ -600,7 +598,6 @@ export async function planEffects(
       const missing = missingIntakeFields(fields, {
         fullName: patient?.full_name ?? null,
         birthDate: patient?.birth_date ?? null,
-        sex: intake.sex,
         insuranceResolved: !ctx.insurersError && (particular || insurerAccepted),
         particular,
         cardNumber: intake.cardNumber,

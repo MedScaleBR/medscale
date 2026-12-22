@@ -159,7 +159,7 @@ describe('foto da carteirinha', () => {
     expect(
       missingIntakeFields(['full_name', 'insurance', 'insurance_card_photo'], {
         fullName: 'Ana Souza',
-        birthDate: null, sex: null,
+        birthDate: null,
         insuranceResolved: true,
         particular: false,
         cardNumber: '123',

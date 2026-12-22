@@ -20,7 +20,7 @@ export interface ProdoctorPatientInput {
   patientId: string | null
   fullName: string
   birthDate: string // AAAA-MM-DD
-  /** Deduzido do nome pela Clara, dito pelo paciente ou escolhido pela equipe. O ProDoctor recusa cadastro novo sem ele. */
+  /** Deduzido do nome pela Clara ou escolhido pela equipe. O ProDoctor recusa cadastro novo sem ele. */
   sex: PatientSex | null
   phone: string // como guardado em patients.phone
   cpf: string | null

@@ -92,7 +92,6 @@ describe('missingIntakeFields', () => {
   const full: IntakeData = {
     fullName: 'Maria da Silva',
     birthDate: '1980-03-15',
-    sex: 'feminino',
     insuranceResolved: true,
     particular: false,
     cardNumber: '123456',
@@ -120,7 +119,7 @@ describe('missingIntakeFields', () => {
   })
 
   it('mensagem lista os dados que faltam', () => {
-    expect(missingIntakeFields(['sex'], { ...full, sex: null })).toEqual(['sex'])
+    expect(missingIntakeFields(['sex'], full)).toEqual([])
     expect(intakeMissingMessage(['birth_date', 'cpf'])).toContain('data de nascimento e CPF')
   })
 })

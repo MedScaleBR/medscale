@@ -1154,7 +1154,9 @@ async function bookOnProdoctorUnit(
       fullName: patient.full_name,
       birthDate: patient.birth_date,
       phone: ctx.patientPhone,
-      sex: parseSex(savedNow('sex')) ?? ctx.storedIntake?.sex ?? null,
+      sex:
+        parseSex(savedNow('sex')) ??
+        (changesPatient(ctx.patient?.full_name ?? null, patient.full_name) ? null : ctx.storedIntake?.sex ?? null),
       cpf: savedNow('cpf') ?? ctx.storedIntake?.cpf ?? null,
       email: savedNow('email') ?? ctx.storedIntake?.email ?? null,
     },

@@ -57,12 +57,12 @@ describe('prompt — Clara por unidade', () => {
     expect(plain).not.toContain('SOLICITACAO_AGENDAMENTO')
   })
 
-  it('sexo: deduz pelo nome, pergunta na dúvida e não entra na lista do que pedir', () => {
+  it('sexo: sempre deduzido pelo nome, nunca perguntado, e não entra na lista do que pedir', () => {
     const prompt = build([{ id: 'w1', name: 'Centro', ...base, botSettings: { ...DEFAULT_BOT_SETTINGS, intakeFields: ['full_name', 'sex'] } }])
     expect(prompt).not.toContain('- sexo (feminino ou masculino)')
     expect(prompt).toContain('SEXO: feminino   (ou SEXO: masculino)')
-    expect(prompt).toContain('deduza pelo primeiro nome')
-    expect(prompt).toContain('não chute: pergunte')
+    expect(prompt).toContain('NUNCA pergunte o sexo')
+    expect(prompt).toContain('deduza sempre pelo primeiro nome')
     expect(build([{ id: 'w1', name: 'Centro', ...base }])).not.toContain('SEXO:')
   })
 

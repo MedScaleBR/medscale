@@ -183,14 +183,15 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     expect(supabase.callsTo('appointments', 'insert')).toHaveLength(0)
   })
 
-  it('sem o sexo não marca: pede ao paciente', async () => {
+  it('Clara sem emitir o SEXO: não pergunta ao paciente, segue para o ProDoctor', async () => {
     setup({ patients: { select: { data: { ...COMPLETE_PATIENT, sex: null } }, update: { data: null } } })
     state.claudeResponses = [PARTICULAR_OK]
 
     await processIncomingMessage(PARAMS)
 
-    expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
-    expect(lastSentMessage()).toContain('sexo (feminino ou masculino)')
+    // Quem já tem cadastro lá não precisa do sexo; cadastro novo sem ele vai para a equipe.
+    expect(pd.bookOnProdoctor.mock.calls[0][2].patient.sex).toBeNull()
+    expect(lastSentMessage()).toBe('Consulta confirmada!')
   })
 
   it('SEXO informado é gravado, vai para o ProDoctor e não aparece para o paciente', async () => {
@@ -210,9 +211,8 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
 
     await processIncomingMessage(PARAMS)
 
-    expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
     expect(supabase.callsTo('patients', 'update').map((c) => c.payload)).toContainEqual({ sex: null })
-    expect(lastSentMessage()).toContain('sexo')
+    expect(pd.bookOnProdoctor.mock.calls[0][2].patient.sex).toBeNull()
   })
 
   it('horário sumiu na revalidação', async () => {

@@ -197,7 +197,6 @@ export function parseBotSettingsBody(
 export interface IntakeData {
   fullName: string | null
   birthDate: string | null
-  sex: string | null
   /** Convênio resolvido: operadora válida ou particular aceito. */
   insuranceResolved: boolean
   particular: boolean
@@ -216,7 +215,7 @@ export function missingIntakeFields(fields: readonly IntakeField[], d: IntakeDat
   const has: Record<IntakeField, boolean> = {
     full_name: !!d.fullName?.trim() && d.fullName.trim() !== 'Paciente',
     birth_date: !!d.birthDate,
-    sex: !!d.sex,
+    sex: true, // nunca bloqueia nem é pedido: a Clara deduz pelo nome
     insurance: d.insuranceResolved && (d.particular || !!d.cardNumber?.trim()),
     insurance_card_photo: true,
     cpf: !!d.cpf,

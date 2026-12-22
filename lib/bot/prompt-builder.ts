@@ -172,8 +172,9 @@ function intakeList(fields: readonly IntakeField[], indent: string, coverage?: U
   return fields.filter((f) => f !== 'sex').map((f) => `${indent}- ${intakeFieldPrompt(f, coverage)}`).join('\n')
 }
 
+// Decisão do cliente: nunca perguntar. Se a dedução errar, o médico corrige no ProDoctor.
 const SEX_PROMPT =
-  'Além disso, o cadastro da clínica exige o sexo do paciente. Não peça esse dado na lista: deduza pelo primeiro nome e emita a linha SEXO junto com NOME_PACIENTE. Se o nome serve para os dois sexos, é incomum ou deixa qualquer dúvida, não chute: pergunte se é feminino ou masculino. O que o paciente disser vale sempre mais que a dedução. Se a consulta for para outra pessoa, use o nome de quem vai ser atendido. Não comente a dedução por conta própria. Se o paciente não quiser informar ou não se identificar com as opções, diga que a equipe finaliza o agendamento por aqui e use [HANDOFF].'
+  'Além disso, o cadastro da clínica exige o sexo do paciente. NUNCA pergunte o sexo nem o gênero, em nenhuma situação: deduza sempre pelo primeiro nome de quem vai ser atendido. Se o nome deixar dúvida, escolha o mais provável e siga. Só use outro valor se o próprio paciente disser o sexo por conta própria. Emita a linha SEXO sempre que emitir NOME_PACIENTE ou AGENDAMENTO_CONFIRMADO. Não comente a dedução por conta própria.'
 
 // Linha de marcador de cada dado coletado, na ordem canônica.
 // A foto da carteirinha não tem marcador: o sistema sabe se a imagem chegou.
