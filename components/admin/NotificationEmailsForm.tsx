@@ -7,7 +7,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { NOTIFICATION_EMAILS_MAX, parseNotificationEmails, splitEmails } from '@/lib/bot/notification-emails'
 import { saveNotificationEmails } from './clara-api'
 
-// "E-mails que recebem as solicitações" de uma unidade (só equipe MedScale).
+// "E-mails que recebem os avisos" de uma unidade (só equipe MedScale).
 export function NotificationEmailsForm({
   workspaceId,
   initial,
@@ -39,10 +39,11 @@ export function NotificationEmailsForm({
 
   return (
     <div className="mt-6 border-t border-[var(--navy-06)] pt-5">
-      <Label htmlFor={`ws-${workspaceId}-emails`}>E-mails que recebem as solicitações</Label>
+      <Label htmlFor={`ws-${workspaceId}-emails`}>E-mails que recebem os avisos</Label>
       <p className="mb-1 text-xs text-gray-400">
         Um por linha, até {NOTIFICATION_EMAILS_MAX}. Cada solicitação de agendamento desta unidade chega por e-mail, com o
-        resumo e a foto da carteirinha. Vazio = sem e-mail.
+        resumo e a foto da carteirinha. Com o ProDoctor ligado, chega também o aviso quando a Clara não consegue marcar ou
+        desmarcar por lá. Vazio = sem e-mail.
       </p>
       <Textarea
         id={`ws-${workspaceId}-emails`}
