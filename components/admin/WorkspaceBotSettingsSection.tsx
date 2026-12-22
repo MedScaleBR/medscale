@@ -249,7 +249,7 @@ function ApplyEmailsToAllUnits({
 
   return (
     <div className="rounded-xl border border-dashed border-[var(--navy-06)] p-4">
-      <Label htmlFor={`account-${accountId}-emails`}>E-mails que recebem as solicitações (todas as unidades)</Label>
+      <Label htmlFor={`account-${accountId}-emails`}>E-mails que recebem os avisos (todas as unidades)</Label>
       <p className="mb-1 text-xs text-gray-400">
         Um por linha, até {NOTIFICATION_EMAILS_MAX}. Substitui a lista de todas as unidades ativas; depois dá para ajustar
         uma unidade no card dela.
