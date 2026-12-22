@@ -119,7 +119,7 @@ describe('needsTeamMessage', () => {
 
 describe('validatePanelBooking', () => {
   const now = new Date('2026-12-16T12:00:00-03:00')
-  const ok = { patientName: 'Maria Souza', birthDate: '1990-05-20', scheduledAt: '2026-12-16T15:00:00-03:00' }
+  const ok = { patientName: 'Maria Souza', birthDate: '1990-05-20', sex: 'feminino', scheduledAt: '2026-12-16T15:00:00-03:00' }
 
   it('aceita nome completo, nascimento real e horário futuro (inclusive hoje)', () => {
     expect(validatePanelBooking(ok, now)).toBeNull()
@@ -127,14 +127,15 @@ describe('validatePanelBooking', () => {
   it('recusa "Paciente", nome sem sobrenome, nascimento ausente e horário passado', () => {
     expect(validatePanelBooking({ ...ok, patientName: 'Paciente' }, now)).toMatch(/nome completo/)
     expect(validatePanelBooking({ ...ok, patientName: 'Maria' }, now)).toMatch(/nome completo/)
+    expect(validatePanelBooking({ ...ok, sex: 'x' }, now)).toMatch(/o sexo/)
     expect(validatePanelBooking({ ...ok, birthDate: undefined }, now)).toMatch(/data de nascimento/)
     expect(validatePanelBooking({ ...ok, birthDate: '1990-02-30' }, now)).toMatch(/data de nascimento/)
     expect(validatePanelBooking({ ...ok, birthDate: '2027-01-01' }, now)).toMatch(/data de nascimento/)
     expect(validatePanelBooking({ ...ok, scheduledAt: '2026-12-16T11:00:00-03:00' }, now)).toMatch(/horário futuro/)
   })
   it('lista tudo o que falta numa mensagem que a tela mostra', () => {
-    const msg = validatePanelBooking({ patientName: 'Paciente', birthDate: null, scheduledAt: 'x' }, now)!
-    expect(msg).toBe('Informe o nome completo do paciente (nome e sobrenome), a data de nascimento e um horário futuro para marcar no ProDoctor.')
+    const msg = validatePanelBooking({ patientName: 'Paciente', birthDate: null, sex: null, scheduledAt: 'x' }, now)!
+    expect(msg).toBe('Informe o nome completo do paciente (nome e sobrenome), a data de nascimento, o sexo e um horário futuro para marcar no ProDoctor.')
     expect(friendlyErrorMessage(msg)).toBe(msg)
   })
 })
@@ -188,7 +189,7 @@ describe('resolvePanelConvenio', () => {
 })
 
 describe('resolvePanelPatient', () => {
-  const base = { accountId: 'acc1', patientId: null, fullName: 'Maria Souza', phone: '5561999990000', birthDate: '1990-05-20' }
+  const base = { accountId: 'acc1', patientId: null, fullName: 'Maria Souza', phone: '5561999990000', birthDate: '1990-05-20', sex: 'feminino' as const }
   const row = (over: Record<string, unknown> = {}) => ({
     id: 'pat1', full_name: 'Maria Souza', birth_date: null, cpf: '12345678901', email: 'm@x.com', ...over,
   })
@@ -206,6 +207,7 @@ describe('resolvePanelPatient', () => {
     const r = await resolvePanelPatient(asAdmin(m), { ...base, fullName: 'Mária Souza' })
     expect(r).toEqual({ ok: true, patient: { patientId: 'pat1', cpf: '12345678901', email: 'm@x.com' } })
     expect(m.callsTo('patients', 'update')[0].payload).toEqual({ birth_date: '1990-05-20' })
+    expect(m.callsTo('patients', 'update')[1].payload).toEqual({ sex: 'feminino' })
   })
   it('mesmo telefone com outro nome: não altera o cadastro e fica sem patient_id, CPF e e-mail', async () => {
     const m = createSupabaseMock({ patients: { select: { data: row({ full_name: 'Joana Souza' }) } } })
@@ -238,7 +240,7 @@ describe('resolvePanelPatient', () => {
 describe('bookFromPanel', () => {
   const input = {
     start: new Date('2026-12-17T09:00:00-03:00'),
-    patient: { patientId: null, fullName: 'Maria Souza', birthDate: '1990-05-20', phone: '5561999990000', cpf: null, email: null },
+    patient: { patientId: null, fullName: 'Maria Souza', birthDate: '1990-05-20', sex: 'feminino' as const, phone: '5561999990000', cpf: null, email: null },
     convenioCodigo: 9,
     tipo: 'consulta' as const,
   }

@@ -100,6 +100,7 @@ const validBody = () => ({
   patient_phone: '(61) 99999-0000',
   scheduled_at: tomorrowAt9(),
   birth_date: '1990-05-20',
+  sex: 'feminino',
   type: 'consulta',
   status: 'realizado', // ignorado no ProDoctor
   notes: 'nota interna',
@@ -139,7 +140,7 @@ describe('POST /api/appointments', () => {
     expect(g.createEvent).not.toHaveBeenCalled()
     const input = g.bookOnProdoctor.mock.calls[0][2]
     expect(input).toMatchObject({ convenioCodigo: 9, tipo: 'consulta', origin: 'painel', reason: null })
-    expect(input.patient).toMatchObject({ patientId: 'pat1', fullName: 'Maria Souza', birthDate: '1990-05-20' })
+    expect(input.patient).toMatchObject({ patientId: 'pat1', fullName: 'Maria Souza', birthDate: '1990-05-20', sex: 'feminino' })
     expect(g.supabase.callsTo('appointments', 'insert')[0].payload).toMatchObject({
       source: 'manual',
       status: 'agendado',
@@ -184,6 +185,7 @@ describe('POST /api/appointments', () => {
 
   it.each([
     ['sem nascimento', { birth_date: undefined }],
+    ['sem sexo', { sex: undefined }],
     ['nome "Paciente"', { patient_name: 'Paciente' }],
     ['horário no passado', { scheduled_at: '2020-01-01T09:00:00-03:00' }],
   ])('%s: 400 sem chamar o ProDoctor', async (_label, over) => {

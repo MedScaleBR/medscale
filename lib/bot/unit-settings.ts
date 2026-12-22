@@ -13,6 +13,7 @@ export const SCHEDULING_MODES: readonly SchedulingMode[] = ['internal', 'externa
 export const INTAKE_FIELDS: readonly IntakeField[] = [
   'full_name',
   'birth_date',
+  'sex',
   'insurance',
   'insurance_card_photo',
   'cpf',
@@ -21,10 +22,17 @@ export const INTAKE_FIELDS: readonly IntakeField[] = [
   'preference',
 ]
 
+/**
+ * O que a MedScale escolhe em /admin. O sexo fica de fora: só entra, sozinho,
+ * nas unidades com ProDoctor, porque o cadastro de lá exige.
+ */
+export const SELECTABLE_INTAKE_FIELDS: readonly IntakeField[] = INTAKE_FIELDS.filter((f) => f !== 'sex')
+
 /** Rótulos das checkboxes em /admin e do resumo em /locais. */
 export const INTAKE_FIELD_LABELS: Record<IntakeField, string> = {
   full_name: 'Nome completo',
   birth_date: 'Data de nascimento',
+  sex: 'Sexo',
   insurance: 'Convênio (ou particular) e número da carteirinha',
   insurance_card_photo: 'Foto da carteirinha do convênio',
   cpf: 'CPF',
@@ -37,6 +45,7 @@ export const INTAKE_FIELD_LABELS: Record<IntakeField, string> = {
 export const INTAKE_FIELD_PROMPT: Record<IntakeField, string> = {
   full_name: 'nome completo',
   birth_date: 'data de nascimento',
+  sex: 'sexo (feminino ou masculino)',
   insurance: 'convênio ou particular e, se for convênio, o número da carteirinha',
   insurance_card_photo: 'foto da carteirinha do convênio (só se for convênio)',
   cpf: 'CPF',
@@ -159,7 +168,7 @@ export function parseBotSettingsBody(
   const mode = b.scheduling_mode as SchedulingMode
 
   if (!Array.isArray(b.intake_fields)) return { ok: false, error: 'Lista de dados a coletar inválida.' }
-  const unknown = b.intake_fields.filter((f) => !isIntakeField(f))
+  const unknown = b.intake_fields.filter((f) => !isIntakeField(f) || !SELECTABLE_INTAKE_FIELDS.includes(f))
   if (unknown.length > 0) return { ok: false, error: 'Há dados a coletar desconhecidos na lista.' }
 
   let instructions: string | null = null
@@ -206,6 +215,7 @@ export function missingIntakeFields(fields: readonly IntakeField[], d: IntakeDat
   const has: Record<IntakeField, boolean> = {
     full_name: !!d.fullName?.trim() && d.fullName.trim() !== 'Paciente',
     birth_date: !!d.birthDate,
+    sex: true, // nunca bloqueia nem é pedido: a Clara deduz pelo nome
     insurance: d.insuranceResolved && (d.particular || !!d.cardNumber?.trim()),
     insurance_card_photo: true,
     cpf: !!d.cpf,

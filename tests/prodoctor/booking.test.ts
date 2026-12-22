@@ -9,7 +9,7 @@ const conn: ProdoctorConnection = {
   localCodigo: 3, usuarioCodigo: 7, particularConvenioCodigo: null,
 }
 const patient: ProdoctorPatientInput = {
-  patientId: 'p1', fullName: 'João da Silva', birthDate: '1990-05-20',
+  patientId: 'p1', fullName: 'João da Silva', birthDate: '1990-05-20', sex: 'masculino',
   phone: '5561995704956', cpf: null, email: 'j@x.com',
 }
 // 10/12/2026 14:30 em São Paulo

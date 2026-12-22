@@ -71,10 +71,12 @@ export type HandoffTriggerReason =
   | 'external_scheduling'
   // ProDoctor: falha ao ler ou gravar na agenda oficial; a equipe assume.
   | 'prodoctor_falha'
+export type PatientSex = 'feminino' | 'masculino'
 export type SchedulingMode = 'internal' | 'external'
 export type IntakeField =
   | 'full_name'
   | 'birth_date'
+  | 'sex'
   | 'insurance'
   | 'insurance_card_photo'
   | 'cpf'
@@ -444,6 +446,7 @@ export interface Database {
           birth_date: string | null
           insurance_card_number: string | null
           cpf: string | null // só dígitos
+          sex: PatientSex | null // exigido no cadastro do ProDoctor
           notes: string | null
           tags: string[]
           // Nome do perfil do WhatsApp (não é o nome real — ver displayPatientName).

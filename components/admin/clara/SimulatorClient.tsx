@@ -42,7 +42,7 @@ interface Turn {
 }
 
 const MARKER_LINE =
-  /^\s*(AGENDAMENTO_CONFIRMADO|CANCELAMENTO_CONFIRMADO|NOME_PACIENTE|NASCIMENTO_PACIENTE|DATA_NASCIMENTO|PROCEDIMENTO_ID|UNIDADE_ID|CONVENIO_ID|LISTA_ESPERA|CARTEIRINHA|CPF|EMAIL|MOTIVO_CONSULTA|PREFERENCIA_HORARIO|SOLICITACAO_AGENDAMENTO)\b|\[HANDOFF\]/
+  /^\s*(AGENDAMENTO_CONFIRMADO|CANCELAMENTO_CONFIRMADO|NOME_PACIENTE|NASCIMENTO_PACIENTE|DATA_NASCIMENTO|PROCEDIMENTO_ID|UNIDADE_ID|CONVENIO_ID|LISTA_ESPERA|SEXO|CARTEIRINHA|CPF|EMAIL|MOTIVO_CONSULTA|PREFERENCIA_HORARIO|SOLICITACAO_AGENDAMENTO)\b|\[HANDOFF\]/
 
 const sameSettings = (a: BotSettingsValue, b: BotSettingsValue) =>
   a.scheduling_mode === b.scheduling_mode &&
@@ -112,6 +112,7 @@ function InsidePanel({ result }: { result: SimulationResult | null }) {
   const state: [string, string | null | undefined][] = [
     ['Nome', result.patient.full_name],
     ['Nascimento', f.birth_date],
+    ['Sexo', f.sex],
     ['Convênio', f.insurance?.convenio_id === 'PARTICULAR' ? 'Particular' : f.insurance?.convenio_id ? 'escolhido' : null],
     ['Carteirinha', f.insurance?.card_number],
     ['CPF', f.cpf],

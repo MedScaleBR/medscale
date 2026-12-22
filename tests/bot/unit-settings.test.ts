@@ -49,6 +49,10 @@ describe('getWorkspaceBotSettings', () => {
 })
 
 describe('parseBotSettingsBody', () => {
+  it('sexo não é escolhido em /admin: entra sozinho nas unidades ProDoctor', () => {
+    expect(parseBotSettingsBody({ scheduling_mode: 'internal', intake_fields: ['sex'], bot_instructions: null }).ok).toBe(false)
+  })
+
   it('aceita configuração válida e inclui os mínimos do modo external', () => {
     const r = parseBotSettingsBody({ scheduling_mode: 'external', intake_fields: ['birth_date'], bot_instructions: ' Estacionamento no subsolo. ' })
     expect(r).toEqual({
@@ -115,6 +119,7 @@ describe('missingIntakeFields', () => {
   })
 
   it('mensagem lista os dados que faltam', () => {
+    expect(missingIntakeFields(['sex'], full)).toEqual([])
     expect(intakeMissingMessage(['birth_date', 'cpf'])).toContain('data de nascimento e CPF')
   })
 })

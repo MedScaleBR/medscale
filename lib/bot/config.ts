@@ -61,7 +61,7 @@ export interface UnitContext extends UnitWorkingDays {
 }
 
 // Dados que o ProDoctor exige para marcar: entram na coleta da unidade.
-const PRODOCTOR_INTAKE_FIELDS: readonly IntakeField[] = ['full_name', 'birth_date', 'insurance']
+const PRODOCTOR_INTAKE_FIELDS: readonly IntakeField[] = ['full_name', 'birth_date', 'sex', 'insurance']
 
 const UNIT_COLUMNS =
   'id, name, address, directions_parking, contact_info, handoff_number, display_order, is_outsourced, external_clinic_phone'
@@ -248,7 +248,7 @@ export async function getAccountUnits(accountId: string): Promise<UnitContext[]>
     const prodoctorEnabled =
       prodoctorIds.has(w.id) && !isOutsourced && botSettings.schedulingMode !== 'external'
     if (prodoctorEnabled) {
-      // Nome, nascimento e convênio passam a ser obrigatórios, na ordem canônica.
+      // Nome, nascimento, sexo e convênio passam a ser obrigatórios, na ordem canônica.
       const fields = new Set<IntakeField>([...botSettings.intakeFields, ...PRODOCTOR_INTAKE_FIELDS])
       botSettings.intakeFields = INTAKE_FIELDS.filter((f) => fields.has(f))
     }
