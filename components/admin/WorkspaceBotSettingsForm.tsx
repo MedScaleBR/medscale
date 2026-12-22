@@ -11,7 +11,7 @@ import {
   botInstructionsProblem,
   EXTERNAL_DEFAULT_FIELDS,
   INTAKE_FIELD_LABELS,
-  INTAKE_FIELDS,
+  SELECTABLE_INTAKE_FIELDS,
   normalizeIntakeFields,
   requiredIntakeFields,
   SCHEDULING_MODE_LABELS,
@@ -209,7 +209,7 @@ export function WorkspaceBotSettingsForm({
             : 'A Clara pede estes dados antes de confirmar o agendamento. Vazio = como hoje.'}
         </p>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {INTAKE_FIELDS.map((f) => {
+          {SELECTABLE_INTAKE_FIELDS.map((f) => {
             const required = requiredIntakeFields(mode, fields).includes(f)
             const unavailable = mode === 'internal' && f === 'preference'
             return (

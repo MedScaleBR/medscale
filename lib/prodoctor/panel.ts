@@ -6,7 +6,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { format } from 'date-fns'
 import { TZDate } from '@date-fns/tz'
-import type { Database } from '@/types/database'
+import type { Database, PatientSex } from '@/types/database'
+import { parseSex } from '@/lib/bot/security'
 import { ProdoctorValidationError } from '@/lib/prodoctor/client'
 import {
   loadProdoctorInsurerMap,
@@ -90,7 +91,7 @@ export function saoPauloToday(now: Date): string {
  * mensagem com o que falta.
  */
 export function validatePanelBooking(
-  input: { patientName: unknown; birthDate: unknown; scheduledAt: unknown },
+  input: { patientName: unknown; birthDate: unknown; sex: unknown; scheduledAt: unknown },
   now: Date,
 ): string | null {
   const missing: string[] = []
@@ -98,6 +99,7 @@ export function validatePanelBooking(
   if (!isFullName(name)) missing.push('o nome completo do paciente (nome e sobrenome)')
   const birth = typeof input.birthDate === 'string' ? input.birthDate : ''
   if (!isRealDate(birth) || birth > saoPauloToday(now)) missing.push('a data de nascimento')
+  if (!parseSex(input.sex)) missing.push('o sexo')
   const start = typeof input.scheduledAt === 'string' ? new Date(input.scheduledAt) : null
   if (!start || Number.isNaN(start.getTime()) || start.getTime() <= now.getTime()) missing.push('um horário futuro')
   if (missing.length === 0) return null
@@ -169,6 +171,22 @@ const PATIENT_COLUMNS = 'id, full_name, birth_date, cpf, email'
  * nem e-mail dele, que são de outra pessoa.
  */
 export async function resolvePanelPatient(
+  supabase: Supabase,
+  input: { accountId: string; patientId: string | null; fullName: string; phone: string; birthDate: string; sex: PatientSex },
+): Promise<{ ok: true; patient: PanelPatient } | { ok: false; error: string }> {
+  const result = await findPanelPatient(supabase, input)
+  if (result.ok && result.patient.patientId) {
+    const { error } = await supabase
+      .from('patients')
+      .update({ sex: input.sex })
+      .eq('id', result.patient.patientId)
+      .eq('account_id', input.accountId)
+    if (error) console.error(`[prodoctor] painel: falha ao gravar sexo patient=${result.patient.patientId}`)
+  }
+  return result
+}
+
+async function findPanelPatient(
   supabase: Supabase,
   input: { accountId: string; patientId: string | null; fullName: string; phone: string; birthDate: string },
 ): Promise<{ ok: true; patient: PanelPatient } | { ok: false; error: string }> {
@@ -256,7 +274,7 @@ export async function bookFromPanel<Row>(
   conn: ProdoctorConnection,
   input: {
     start: Date
-    patient: { patientId: string | null; fullName: string; birthDate: string; phone: string; cpf: string | null; email: string | null }
+    patient: { patientId: string | null; fullName: string; birthDate: string; sex: PatientSex; phone: string; cpf: string | null; email: string | null }
     convenioCodigo: number
     tipo: 'consulta' | 'retorno'
   },

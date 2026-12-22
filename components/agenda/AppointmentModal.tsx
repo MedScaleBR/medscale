@@ -29,6 +29,7 @@ import type { AppointmentType, AppointmentStatus, BillingType } from '@/types/da
 import { UNDEFINED_TYPE_LABEL } from '@/lib/appointment-type'
 import { PRODOCTOR_READONLY_ERROR } from '@/lib/prodoctor/readonly'
 import { friendlyErrorMessage } from '@/lib/friendly-errors'
+import { SexField } from './SexField'
 import { ProdoctorSlotPicker } from './ProdoctorSlotPicker'
 import { AgendaApiError, saoPauloDay } from './api-error'
 
@@ -69,6 +70,8 @@ export interface AppointmentFormValues {
   prodoctor?: boolean
   /** AAAA-MM-DD. Obrigatório para marcar no ProDoctor. */
   birth_date?: string
+  /** Obrigatório para marcar no ProDoctor (o cadastro de lá exige). */
+  sex?: string
 }
 
 export interface ModalWorkspaceOption {
@@ -305,7 +308,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
   }
 
   const handleProdoctorBook = async () => {
-    if (!values.patient_name || !values.patient_phone || !values.birth_date || !pdStart) return
+    if (!values.patient_name || !values.patient_phone || !values.birth_date || !values.sex || !pdStart) return
     if (paymentBlocked || saving) return
     setSaving(true)
     setFormError(null)
@@ -438,6 +441,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
                   onChange={(e) => setValues((v) => ({ ...v, birth_date: e.target.value }))}
                 />
               </div>
+              <SexField id="patient_sex" value={values.sex ?? ''} onChange={(sex) => setValues((v) => ({ ...v, sex }))} />
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label htmlFor="prodoctor_date">Data</Label>
@@ -755,7 +759,7 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
               saving ||
               paymentBlocked ||
               readonlyCancelled ||
-              (prodoctorNew && (!pdStart || !values.birth_date || !values.patient_name || !values.patient_phone))
+              (prodoctorNew && (!pdStart || !values.birth_date || !values.sex || !values.patient_name || !values.patient_phone))
             }
             className="bg-[var(--cyan)] text-[var(--navy-dark)] hover:bg-[var(--cyan-dark)]"
           >

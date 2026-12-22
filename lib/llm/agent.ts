@@ -7,6 +7,7 @@ import { calendarTypeText, resolveBotAppointmentType } from '@/lib/appointment-t
 import { isGoogleConnected } from '@/lib/google/auth'
 import { cancelEvent, createEvent, deleteEvent } from '@/lib/google/calendar'
 import { getBotConfig, getAccountUnits } from '@/lib/bot/config'
+import { parseSex } from '@/lib/bot/security'
 import { EXTERNAL_REQUEST_REASON } from '@/lib/bot/unit-settings'
 import {
   closeSupersededExternalRequests,
@@ -50,6 +51,7 @@ import { buildAgentContext, loadAccountUnits, loadStoredIntake, type AgentContex
 import { generateReply } from '@/lib/llm/agent-reply'
 import { appointmentDedupKey, externalRequestDedupKey, queueLeadConversion } from '@/lib/meta/conversions'
 import {
+  changesPatient,
   isLoopBreak,
   planEffects,
   resolveFinalMessage,
@@ -633,6 +635,14 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
       if (save.field === 'full_name') await supabase.from('patients').update({ full_name: save.value }).eq('id', patient.id)
       if (save.field === 'birth_date') await supabase.from('patients').update({ birth_date: save.value }).eq('id', patient.id)
     }
+    // Sexo à parte. Trocou o nome (outra pessoa no mesmo telefone) sem informar o
+    // sexo: apaga o guardado, que era da pessoa anterior.
+    const sexSave = saves.find((s) => s.field === 'sex')
+    const nameSave = saves.find((s) => s.field === 'full_name')
+    if (sexSave || (ctx.storedIntake?.sex && nameSave && changesPatient(ctx.patient?.full_name ?? null, nameSave.value))) {
+      const { error } = await supabase.from('patients').update({ sex: parseSex(sexSave?.value) }).eq('id', patient.id)
+      if (error) console.error(`[intake] gravação do sexo falhou conversation=${conversationId}`)
+    }
     const intakeUpdate: Database['public']['Tables']['patients']['Update'] = {}
     for (const save of saves) {
       if (save.field === 'insurance_card_number' || save.field === 'cpf' || save.field === 'email') intakeUpdate[save.field] = save.value
@@ -1135,7 +1145,7 @@ async function bookOnProdoctorUnit(
   }
 
   // CPF e e-mail: os desta resposta valem sobre os já guardados no paciente.
-  const savedNow = (field: 'cpf' | 'email') =>
+  const savedNow = (field: 'cpf' | 'email' | 'sex') =>
     plan.effects.find((e): e is Extract<AgentEffect, { kind: 'save_patient_field' }> => e.kind === 'save_patient_field' && e.field === field)?.value
   const result = await bookOnProdoctor(supabase, conn, {
     start: new Date(effect.start),
@@ -1144,6 +1154,9 @@ async function bookOnProdoctorUnit(
       fullName: patient.full_name,
       birthDate: patient.birth_date,
       phone: ctx.patientPhone,
+      sex:
+        parseSex(savedNow('sex')) ??
+        (changesPatient(ctx.patient?.full_name ?? null, patient.full_name) ? null : ctx.storedIntake?.sex ?? null),
       cpf: savedNow('cpf') ?? ctx.storedIntake?.cpf ?? null,
       email: savedNow('email') ?? ctx.storedIntake?.email ?? null,
     },

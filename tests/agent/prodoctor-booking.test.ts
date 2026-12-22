@@ -74,7 +74,7 @@ const OLD_APPT = '3f7c1a90-2b4d-4c1e-9f80-1234567890ab'
 const INSURER = '11111111-1111-4111-8111-111111111111'
 const APPT = { id: 'appt-1', patient_name: 'Maria Souza', patient_phone: PARAMS.patientPhone, type: 'consulta' }
 const COMPLETE_PATIENT = {
-  id: 'p1', full_name: 'Maria Souza', birth_date: '1980-05-03',
+  id: 'p1', full_name: 'Maria Souza', birth_date: '1980-05-03', sex: 'feminino',
   cpf: '12345678909', email: 'maria@example.com', insurance_card_number: '0001234',
 }
 const CONN = {
@@ -90,7 +90,7 @@ const PARTICULAR_OK = `Consulta confirmada!\nAGENDAMENTO_CONFIRMADO: ${SLOT}\nCO
 const CONVENIO_OK = `Consulta confirmada!\nAGENDAMENTO_CONFIRMADO: ${SLOT}\nCONVENIO_ID: ${INSURER}`
 
 function prodoctorUnit() {
-  state.units = [{ ...UNIT, prodoctorEnabled: true, botSettings: { ...UNIT.botSettings!, intakeFields: ['full_name', 'birth_date', 'insurance'] } }]
+  state.units = [{ ...UNIT, prodoctorEnabled: true, botSettings: { ...UNIT.botSettings!, intakeFields: ['full_name', 'birth_date', 'sex', 'insurance'] } }]
 }
 
 // Busca da consulta antiga (por id) devolve a linha espelho; o resto, lista vazia.
@@ -139,7 +139,7 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
       convenioCodigo: 99,
       tipo: 'consulta',
       patient: {
-        patientId: 'p1', fullName: 'Maria Souza', birthDate: '1980-05-03',
+        patientId: 'p1', fullName: 'Maria Souza', birthDate: '1980-05-03', sex: 'feminino',
         phone: PARAMS.patientPhone, cpf: '12345678909', email: 'maria@example.com',
       },
     })
@@ -181,6 +181,38 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
 
     expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
     expect(supabase.callsTo('appointments', 'insert')).toHaveLength(0)
+  })
+
+  it('Clara sem emitir o SEXO: não pergunta ao paciente, segue para o ProDoctor', async () => {
+    setup({ patients: { select: { data: { ...COMPLETE_PATIENT, sex: null } }, update: { data: null } } })
+    state.claudeResponses = [PARTICULAR_OK]
+
+    await processIncomingMessage(PARAMS)
+
+    // Quem já tem cadastro lá não precisa do sexo; cadastro novo sem ele vai para a equipe.
+    expect(pd.bookOnProdoctor.mock.calls[0][2].patient.sex).toBeNull()
+    expect(lastSentMessage()).toBe('Consulta confirmada!')
+  })
+
+  it('SEXO informado é gravado, vai para o ProDoctor e não aparece para o paciente', async () => {
+    const supabase = setup({ patients: { select: { data: { ...COMPLETE_PATIENT, sex: null } }, update: { data: null } } })
+    state.claudeResponses = [`${PARTICULAR_OK}\nSEXO: feminino`]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(supabase.callsTo('patients', 'update').map((c) => c.payload)).toContainEqual({ sex: 'feminino' })
+    expect(pd.bookOnProdoctor.mock.calls[0][2].patient.sex).toBe('feminino')
+    expect(lastSentMessage()).toBe('Consulta confirmada!')
+  })
+
+  it('outra pessoa no mesmo telefone não herda o sexo guardado', async () => {
+    const supabase = setup()
+    state.claudeResponses = [`${PARTICULAR_OK}\nNOME_PACIENTE: Pedro Souza`]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(supabase.callsTo('patients', 'update').map((c) => c.payload)).toContainEqual({ sex: null })
+    expect(pd.bookOnProdoctor.mock.calls[0][2].patient.sex).toBeNull()
   })
 
   it('horário sumiu na revalidação', async () => {

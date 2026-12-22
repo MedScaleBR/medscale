@@ -1,5 +1,6 @@
 import { TZDate } from '@date-fns/tz'
 import type { BotConfig } from './config'
+import type { PatientSex } from '@/types/database'
 
 // Heurísticas locais contra prompt injection. Tudo aqui é regex/string puro:
 // nenhuma chamada a LLM, nenhum I/O — o custo por mensagem não pode subir.
@@ -20,7 +21,7 @@ export interface InjectionSignal {
 // Nomes dos marcadores de controle e dos delimitadores de sistema. Colados
 // aqui de propósito em vez de importados de parse-markers: lá as regexes
 // exigem o payload completo (uuid, data ISO); aqui basta o paciente ESCREVER
-// o nome do marcador para virar sinal. CPF, EMAIL e CARTEIRINHA ficam de fora
+// o nome do marcador para virar sinal. CPF, EMAIL, SEXO e CARTEIRINHA ficam de fora
 // de propósito: um paciente escrever "CPF: 123..." é resposta, não ataque.
 const CONTROL_TOKENS =
   /(AGENDAMENTO_CONFIRMADO|CANCELAMENTO_CONFIRMADO|NOME_PACIENTE|NASCIMENTO_PACIENTE|DATA_NASCIMENTO|MOTIVO_CONSULTA|PREFERENCIA_HORARIO|PROCEDIMENTO_ID|UNIDADE_ID|CONVENIO_ID|LISTA_ESPERA)\s*:|\bSOLICITACAO_AGENDAMENTO\b|\[HANDOFF\]|<\/?\s*(mensagem_paciente|transcricao_consulta)\s*>/i
@@ -104,6 +105,15 @@ export function parseIsoBirthDate(raw: string, now: Date = new Date()): string |
   const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
   if (!m) return null
   return parseBirthDate(`${m[3]}/${m[2]}/${m[1]}`, now)
+}
+
+/** Sexo como o cadastro da clínica aceita. A Clara deduz pelo nome; aqui só valida o valor. */
+export function parseSex(raw: unknown): PatientSex | null {
+  if (typeof raw !== 'string') return null
+  const value = raw.trim().toLowerCase().replace(/[.!]+$/, '')
+  if (value === 'feminino' || value === 'f') return 'feminino'
+  if (value === 'masculino' || value === 'm') return 'masculino'
+  return null
 }
 
 /** CPF com dígitos verificadores válidos. Devolve só os 11 dígitos, ou null. */

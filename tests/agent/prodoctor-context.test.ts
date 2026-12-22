@@ -91,7 +91,7 @@ describe('getAccountUnits — ProDoctor', () => {
     const [pd, comum] = await getAccountUnits('acc-pd-1')
 
     expect(pd.prodoctorEnabled).toBe(true)
-    expect(pd.botSettings.intakeFields).toEqual(['full_name', 'birth_date', 'insurance', 'email'])
+    expect(pd.botSettings.intakeFields).toEqual(['full_name', 'birth_date', 'sex', 'insurance', 'email'])
     expect(comum.prodoctorEnabled).toBe(false)
     expect(comum.botSettings.intakeFields).toEqual(['email'])
     const call = g.supabase.callsTo('prodoctor_connections', 'select')[0]

@@ -6,6 +6,8 @@ import { claudeCacheTokens } from '@/lib/costs/record'
 import { buildAgentContext, loadAccountUnits, type HistoryMessage, type StoredIntake } from '@/lib/llm/agent-context'
 import { generateReply } from '@/lib/llm/agent-reply'
 import { planEffects, type AgentEffect } from '@/lib/llm/agent-plan'
+import { parseSex } from '@/lib/bot/security'
+import type { PatientSex } from '@/types/database'
 import { describeEffect } from '@/lib/bot/simulator-format'
 
 // Simulador da Clara (/admin): roda as mesmas etapas da produção — contexto,
@@ -53,6 +55,7 @@ export interface SimulatedPatient {
   full_name: string | null
   fields: {
     birth_date?: string | null
+    sex?: PatientSex | null
     insurance?: { convenio_id: string | null; card_number: string | null } | null
     cpf?: string | null
     email?: string | null
@@ -145,6 +148,7 @@ export function parseSimulationInput(body: unknown): ParseResult<SimulationInput
     full_name: str(p.full_name, 200),
     fields: {
       birth_date: typeof f.birth_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(f.birth_date) ? f.birth_date : null,
+      sex: parseSex(f.sex),
       insurance: ins ? { convenio_id: str(ins.convenio_id, 64), card_number: str(ins.card_number, 64) } : null,
       cpf: str(f.cpf, 20),
       email: str(f.email, 200),
@@ -198,6 +202,7 @@ export async function runSimulation(input: SimulationInput, opts: { staffUserId:
   const history = recent[0]?.role === 'assistant' ? recent.slice(1) : recent
 
   const storedIntake: StoredIntake = {
+    sex: input.patient.fields.sex ?? null,
     cpf: input.patient.fields.cpf ?? null,
     email: input.patient.fields.email ?? null,
     insurance_card_number: input.patient.fields.insurance?.card_number ?? null,
@@ -238,6 +243,7 @@ export async function runSimulation(input: SimulationInput, opts: { staffUserId:
     if (effect.kind !== 'save_patient_field') continue
     if (effect.field === 'full_name') patient.full_name = effect.value
     else if (effect.field === 'birth_date') patient.fields.birth_date = effect.value
+    else if (effect.field === 'sex') patient.fields.sex = parseSex(effect.value)
     else if (effect.field === 'cpf') patient.fields.cpf = effect.value
     else if (effect.field === 'email') patient.fields.email = effect.value
     else if (effect.field === 'insurance_card_number') {

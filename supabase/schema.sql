@@ -603,6 +603,7 @@ create table public.patients (
   -- Dados que a Clara coleta quando a unidade pede (workspaces.intake_fields).
   insurance_card_number text,
   cpf         text check (cpf is null or cpf ~ '^\d{11}$'),   -- só dígitos
+  sex         text check (sex is null or sex in ('feminino', 'masculino')),   -- exigido pelo ProDoctor
   notes       text,
   tags        text[] default '{}',
   -- Nome do perfil do WhatsApp. Separado de full_name: ver migration_patient_whatsapp_name.sql.

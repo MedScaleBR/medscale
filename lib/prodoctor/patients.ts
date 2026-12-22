@@ -1,7 +1,8 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { Database } from '@/types/database'
+import type { Database, PatientSex } from '@/types/database'
 import { normalizeBrazilianPhone } from '@/lib/phone'
-import { fromProdoctorDate, prodoctorRequest, toProdoctorDate } from '@/lib/prodoctor/client'
+import { listSexos } from '@/lib/prodoctor/catalog'
+import { fromProdoctorDate, prodoctorRequest, ProdoctorValidationError, toProdoctorDate } from '@/lib/prodoctor/client'
 import type { ProdoctorConnection } from '@/lib/prodoctor/connection'
 
 type SupabaseAdmin = SupabaseClient<Database>
@@ -19,6 +20,8 @@ export interface ProdoctorPatientInput {
   patientId: string | null
   fullName: string
   birthDate: string // AAAA-MM-DD
+  /** Deduzido do nome pela Clara ou escolhido pela equipe. O ProDoctor recusa cadastro novo sem ele. */
+  sex: PatientSex | null
   phone: string // como guardado em patients.phone
   cpf: string | null
   email: string | null
@@ -47,6 +50,13 @@ function normalizeName(name: string): string {
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+/** Código do sexo na lista da clínica. O código não é fixo na documentação: acha pelo nome. */
+async function sexoCodigo(conn: ProdoctorConnection, sex: PatientSex): Promise<number> {
+  const item = (await listSexos(conn)).find(s => normalizeName(s.nome) === sex)
+  if (!item) throw new ProdoctorValidationError('O sexo informado não existe na lista do ProDoctor')
+  return item.codigo
 }
 
 async function search(conn: ProdoctorConnection, termo: string, campo: number): Promise<PacienteItem[]> {
@@ -137,6 +147,9 @@ export async function findOrCreateProdoctorPatient(
     }
   }
 
+  if (!input.sex) throw new ProdoctorValidationError('Falta o sexo do paciente para o cadastro no ProDoctor')
+  const sexo = await sexoCodigo(conn, input.sex)
+
   const created = await prodoctorRequest<{ paciente?: { codigo?: number | null } | null } | null>(
     conn, 'POST', '/api/v1/Pacientes/Inserir',
     {
@@ -149,6 +162,7 @@ export async function findOrCreateProdoctorPatient(
       paciente: {
         nome: input.fullName,
         dataNascimento: toProdoctorDate(input.birthDate),
+        sexo: { codigo: sexo },
         cpf: cpf || undefined,
         correioEletronico: input.email || undefined,
         telefone1: local ? { numero: local } : undefined,
