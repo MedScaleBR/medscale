@@ -32,6 +32,12 @@ export async function listUsuarios(creds: ProdoctorCredentials): Promise<Catalog
   return normalizar(payload?.usuarios)
 }
 
+/** Sexos do cadastro do ProDoctor (lista da clínica). */
+export async function listSexos(creds: ProdoctorCredentials): Promise<CatalogItem[]> {
+  const payload = await prodoctorRequest<{ sexos?: RawItem[] } | null>(creds, 'GET', '/api/v1/Dominios/Sexos')
+  return normalizar(payload?.sexos)
+}
+
 /** Convênios ativos, opcionalmente filtrados por local e médico. */
 export async function listConvenios(
   creds: ProdoctorCredentials,

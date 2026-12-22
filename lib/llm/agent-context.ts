@@ -8,7 +8,7 @@ import type { IntakeField } from '@/lib/bot/unit-settings'
 import { loadProdoctorConnection, recordProdoctorResult } from '@/lib/prodoctor/connection'
 import { getProdoctorFreeSlotsByDay } from '@/lib/prodoctor/slots'
 import { buildCoverageByUnit, mergeCoverages, type UnitCoverage } from '@/lib/bot/unit-insurance'
-import type { Database } from '@/types/database'
+import type { Database, PatientSex } from '@/types/database'
 import { PENDING_EXTERNAL_STATUS } from '@/types/database'
 
 // Etapa 1 do agente: montar o contexto de uma mensagem. Este arquivo LÊ os
@@ -28,8 +28,9 @@ export interface AgentPatient {
   persisted: boolean
 }
 
-/** Dados da coleta já guardados no paciente (patients.cpf/email/carteirinha). */
+/** Dados da coleta já guardados no paciente (patients.sex/cpf/email/carteirinha). */
 export interface StoredIntake {
+  sex: PatientSex | null
   cpf: string | null
   email: string | null
   insurance_card_number: string | null
@@ -170,7 +171,17 @@ export async function loadStoredIntake(
     .select('cpf, email, insurance_card_number')
     .eq('id', patient.id)
     .maybeSingle()
-  return data ?? null
+  // À parte: sem a coluna (migration pendente), o resto da coleta continua.
+  const { data: sexRow } = collected.has('sex')
+    ? await supabase.from('patients').select('sex').eq('id', patient.id).maybeSingle()
+    : { data: null }
+  if (!data && !sexRow) return null
+  return {
+    sex: sexRow?.sex ?? null,
+    cpf: data?.cpf ?? null,
+    email: data?.email ?? null,
+    insurance_card_number: data?.insurance_card_number ?? null,
+  }
 }
 
 export interface BuildAgentContextInput {

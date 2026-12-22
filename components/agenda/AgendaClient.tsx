@@ -96,6 +96,7 @@ export function AgendaClient({
         health_plan: values.health_plan || null,
         // Só usado em unidade com ProDoctor (exigido lá).
         birth_date: values.birth_date || null,
+        sex: values.sex || null,
         ...billingBody(values),
       }),
     })

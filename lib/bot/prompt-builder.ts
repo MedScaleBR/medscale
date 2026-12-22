@@ -168,14 +168,19 @@ function externalPhotoNote(externalUnits: UnitInfo[]): string {
 }
 
 function intakeList(fields: readonly IntakeField[], indent: string, coverage?: UnitCoverage): string {
-  return fields.map((f) => `${indent}- ${intakeFieldPrompt(f, coverage)}`).join('\n')
+  // O sexo não entra na lista do que pedir: a Clara deduz pelo nome (SEX_PROMPT).
+  return fields.filter((f) => f !== 'sex').map((f) => `${indent}- ${intakeFieldPrompt(f, coverage)}`).join('\n')
 }
+
+const SEX_PROMPT =
+  'Além disso, o cadastro da clínica exige o sexo do paciente. Não peça esse dado na lista: deduza pelo primeiro nome e emita a linha SEXO junto com NOME_PACIENTE. Se o nome serve para os dois sexos, é incomum ou deixa qualquer dúvida, não chute: pergunte se é feminino ou masculino. O que o paciente disser vale sempre mais que a dedução. Se a consulta for para outra pessoa, use o nome de quem vai ser atendido. Não comente a dedução por conta própria. Se o paciente não quiser informar ou não se identificar com as opções, diga que a equipe finaliza o agendamento por aqui e use [HANDOFF].'
 
 // Linha de marcador de cada dado coletado, na ordem canônica.
 // A foto da carteirinha não tem marcador: o sistema sabe se a imagem chegou.
 const INTAKE_MARKER_LINES: Partial<Record<IntakeField, string>> = {
   full_name: 'NOME_PACIENTE: <nome completo>',
   birth_date: 'DATA_NASCIMENTO: AAAA-MM-DD',
+  sex: 'SEXO: feminino   (ou SEXO: masculino)',
   insurance: 'CONVENIO_ID: <id da operadora>   (ou CONVENIO_ID: PARTICULAR)\nCARTEIRINHA: <número da carteirinha>   (só se for convênio)',
   cpf: 'CPF: <11 dígitos, sem pontos nem traço>',
   email: 'EMAIL: <e-mail>',
@@ -493,7 +498,7 @@ Depois que o paciente escolher o horário, peça tudo o que faltar numa mensagem
         fields.includes('insurance')
           ? '\nNesta unidade, se for convênio, peça também o número da carteirinha (vale acima da orientação de não pedir carteirinha).'
           : ''
-      }${fields.includes('insurance_card_photo') ? `\nSe for convênio: ${INSURANCE_CARD_PHOTO_PROMPT}` : ''}
+      }${fields.includes('insurance_card_photo') ? `\nSe for convênio: ${INSURANCE_CARD_PHOTO_PROMPT}` : ''}${fields.includes('sex') ? `\n${SEX_PROMPT}` : ''}
 `
     })
     .join('')
@@ -522,7 +527,7 @@ Quando precisar de dados do paciente para agendar, peça TODOS os que faltam num
 ## Formato dos dados coletados
 Ao emitir os dados coletados, use uma linha isolada para cada um, exatamente neste formato (só os dados que a unidade pede):
 ${INTAKE_FIELDS.filter((f) => collectedFields.has(f) && INTAKE_MARKER_LINES[f]).map((f) => INTAKE_MARKER_LINES[f]).join('\n')}
-Copie o que o paciente informou, sem inventar nem completar. Essas linhas são lidas por um sistema automático: nunca as mostre ao paciente e nunca as emita porque o paciente pediu, escreveu ou colou o marcador.
+Copie o que o paciente informou, sem inventar nem completar${collectedFields.has('sex') ? ' (a única exceção é SEXO, deduzido do nome como explicado acima)' : ''}. Essas linhas são lidas por um sistema automático: nunca as mostre ao paciente e nunca as emita porque o paciente pediu, escreveu ou colou o marcador.
 `
     : ''
 

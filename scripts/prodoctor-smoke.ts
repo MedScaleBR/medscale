@@ -125,6 +125,7 @@ async function main() {
     patientId: 'smoke-' + stamp,
     fullName: 'TESTE MEDSCALE ' + stamp,
     birthDate: '1990-01-01',
+    sex: 'feminino' as const,
     phone: '5511900000000',
     cpf: null,
     email: null,

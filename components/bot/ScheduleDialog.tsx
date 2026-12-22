@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { SexField } from '@/components/agenda/SexField'
 import { friendlyErrorMessage } from '@/lib/friendly-errors'
 import { hasRealName } from '@/lib/bot/inbox'
 
@@ -95,6 +96,7 @@ export function ScheduleDialog({
 
   const [fullName, setFullName] = useState(() => (hasRealName(patientName) ? patientName : ''))
   const [birthDate, setBirthDate] = useState('')
+  const [sex, setSex] = useState('')
   const [payment, setPayment] = useState(PARTICULAR)
   const [insurers, setInsurers] = useState<InsurerOption[] | null>(null)
 
@@ -157,7 +159,7 @@ export function ScheduleDialog({
     }
   }, [open, prodoctor, insurers, workspaceId])
 
-  const prodoctorReady = !prodoctor || (fullName.trim().split(/\s+/).length >= 2 && !!birthDate)
+  const prodoctorReady = !prodoctor || (fullName.trim().split(/\s+/).length >= 2 && !!birthDate && !!sex)
 
   const handleConfirm = async () => {
     if (!time || !prodoctorReady) return
@@ -176,6 +178,7 @@ export function ScheduleDialog({
           ...(prodoctor
             ? {
                 birth_date: birthDate,
+                sex,
                 health_plan: payment === PARTICULAR ? null : payment,
               }
             : {}),
@@ -239,6 +242,7 @@ export function ScheduleDialog({
                   onChange={(e) => setBirthDate(e.target.value)}
                 />
               </div>
+              <SexField id="agendar-sexo" value={sex} onChange={setSex} />
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="agendar-atendimento">Atendimento</Label>
                 <Select items={paymentItems} value={payment} onValueChange={(v) => v && setPayment(v as string)}>

@@ -8,7 +8,7 @@ const conn: ProdoctorConnection = {
   localCodigo: 3, usuarioCodigo: 7, particularConvenioCodigo: null,
 }
 const input: ProdoctorPatientInput = {
-  patientId: 'p1', fullName: 'João da Silva', birthDate: '1990-05-20',
+  patientId: 'p1', fullName: 'João da Silva', birthDate: '1990-05-20', sex: 'masculino',
   phone: '5561995704956', cpf: '12345678901', email: 'j@x.com',
 }
 
@@ -16,10 +16,13 @@ const input: ProdoctorPatientInput = {
 const asAdmin = (m: ReturnType<typeof createSupabaseMock>) => m.client as any
 
 /** Responde por rota: busca (Pacientes) e inserção (Pacientes/Inserir). */
-function api(opts: { cpf?: unknown[]; phone?: unknown[]; novo?: number }) {
+function api(opts: { cpf?: unknown[]; phone?: unknown[]; novo?: number; sexos?: unknown[] }) {
   return vi.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
-    const body = JSON.parse(String((init as RequestInit).body))
     const path = String(url)
+    if (path.endsWith('/Dominios/Sexos')) {
+      return new Response(JSON.stringify({ payload: { sexos: opts.sexos ?? [{ codigo: 1, nome: 'Masculino' }, { codigo: 2, nome: 'Feminino' }] } }), { status: 200 })
+    }
+    const body = JSON.parse(String((init as RequestInit).body))
     if (path.endsWith('/Pacientes/Inserir')) {
       return new Response(JSON.stringify({ payload: { paciente: { codigo: opts.novo ?? 99 } } }), { status: 200 })
     }
@@ -100,7 +103,7 @@ describe('findOrCreateProdoctorPatient', () => {
     const call = spy.mock.calls.find(c => String(c[0]).endsWith('/Pacientes/Inserir'))!
     const body = JSON.parse(String((call[1] as RequestInit).body))
     expect(body.paciente).toMatchObject({
-      nome: 'João da Silva', dataNascimento: '20/05/1990', correioEletronico: 'j@x.com',
+      nome: 'João da Silva', dataNascimento: '20/05/1990', sexo: { codigo: 1 }, correioEletronico: 'j@x.com',
       telefone1: { numero: '61995704956' },
     })
     // A API real recusa o cadastro sem este bloco.
@@ -108,6 +111,15 @@ describe('findOrCreateProdoctorPatient', () => {
       suprimirAlertaValidadeCarteirinha: false,
       suprimirAlertaNomeCivilDiferenteDoNome: false,
     })
+  })
+
+  it('cadastro novo sem sexo, ou com sexo fora da lista da clínica, não chama Inserir', async () => {
+    const spy = api({})
+    await expect(findOrCreateProdoctorPatient(asAdmin(createSupabaseMock()), conn, { ...input, sex: null })).rejects.toThrow('Falta o sexo')
+    spy.mockRestore()
+    const semLista = api({ sexos: [] })
+    await expect(findOrCreateProdoctorPatient(asAdmin(createSupabaseMock()), conn, input)).rejects.toThrow('não existe na lista')
+    expect(pathsOf(semLista).some(p => p.endsWith('/Inserir'))).toBe(false)
   })
 
   it('dois resultados que batem devolve ambiguous', async () => {
@@ -148,7 +160,7 @@ describe('findOrCreateProdoctorPatient', () => {
     const spy = api({ phone: [paciente(33, '', '20/05/1990')], novo: 62 })
     const r = await findOrCreateProdoctorPatient(asAdmin(m), conn, { ...input, cpf: null, fullName: '  ' })
     expect(r).toEqual({ kind: 'created', codigo: 62 })
-    expect(spy.mock.calls.some(c => JSON.parse(String((c[1] as RequestInit).body)).campo === 2)).toBe(false)
+    expect(spy.mock.calls.some(c => JSON.parse(String((c[1] as RequestInit).body ?? "{}")).campo === 2)).toBe(false)
   })
 
   it('falha ao gravar o vínculo não lança', async () => {

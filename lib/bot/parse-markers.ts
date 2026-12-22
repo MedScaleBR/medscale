@@ -44,6 +44,7 @@ export const WAITLIST_MARKER =
 // ancoradas no começo da linha (flag m) para não pegar texto corrido como
 // "seu CPF: ..." no meio de uma frase. O valor cru é validado em security.ts.
 export const ISO_BIRTH_DATE_MARKER = /^[\t ]*DATA_NASCIMENTO:[\t ]*([^\r\n]*)\r?$/gm
+export const SEX_MARKER = /^[\t ]*SEXO:[\t ]*([^\r\n]*)\r?$/gm
 export const CARD_NUMBER_MARKER = /^[\t ]*CARTEIRINHA:[\t ]*([^\r\n]*)\r?$/gm
 export const CPF_MARKER = /^[\t ]*CPF:[\t ]*([^\r\n]*)\r?$/gm
 export const EMAIL_MARKER = /^[\t ]*EMAIL:[\t ]*([^\r\n]*)\r?$/gm
@@ -82,6 +83,8 @@ export interface ParsedMarkers {
   waitlistDesired: { date: string; time: string | null } | null
   /** DATA_NASCIMENTO cru (AAAA-MM-DD esperado), ainda sem validar, ou null. */
   isoBirthDate: string | null
+  /** SEXO cru, ou null. */
+  sex: string | null
   /** CARTEIRINHA crua, ou null. */
   cardNumber: string | null
   /** CPF cru, ou null. */
@@ -136,6 +139,7 @@ export function parseMarkers(rawMessage: string): ParsedMarkers {
     .replace(BIRTH_DATE_MARKER, '')
     .replace(WAITLIST_MARKER, '')
     .replace(ISO_BIRTH_DATE_MARKER, '')
+    .replace(SEX_MARKER, '')
     .replace(CARD_NUMBER_MARKER, '')
     .replace(CPF_MARKER, '')
     .replace(EMAIL_MARKER, '')
@@ -155,6 +159,7 @@ export function parseMarkers(rawMessage: string): ParsedMarkers {
     patientBirthDate: birthMatch?.[1] ?? null,
     waitlistDesired: waitlistMatch ? { date: waitlistMatch[1], time: waitlistMatch[2] ?? null } : null,
     isoBirthDate: lastLineValue(rawMessage, ISO_BIRTH_DATE_MARKER),
+    sex: lastLineValue(rawMessage, SEX_MARKER),
     cardNumber: lastLineValue(rawMessage, CARD_NUMBER_MARKER),
     cpf: lastLineValue(rawMessage, CPF_MARKER),
     email: lastLineValue(rawMessage, EMAIL_MARKER),

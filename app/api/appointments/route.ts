@@ -12,6 +12,7 @@ import { unitPaymentProblem } from '@/lib/billing/insurer-units'
 import { PENDING_EXTERNAL_STATUS, type Database } from '@/types/database'
 import { PENDING_STATUS_FORBIDDEN_ERROR } from '@/lib/outsourced/config'
 import { appointmentDedupKey, queueLeadConversion } from '@/lib/meta/conversions'
+import { parseSex } from '@/lib/bot/security'
 import { getProdoctorUnitState } from '@/lib/prodoctor/connection'
 import {
   PRODOCTOR_UNAVAILABLE_BOOK_ERROR,
@@ -135,10 +136,11 @@ export async function POST(req: NextRequest) {
   if (prodoctor.kind === 'on') {
     const now = new Date()
     const invalid = validatePanelBooking(
-      { patientName: body.patient_name, birthDate: body.birth_date, scheduledAt: body.scheduled_at },
+      { patientName: body.patient_name, birthDate: body.birth_date, sex: body.sex, scheduledAt: body.scheduled_at },
       now,
     )
-    if (invalid) return NextResponse.json({ error: invalid }, { status: 400 })
+    const sex = parseSex(body.sex)
+    if (invalid || !sex) return NextResponse.json({ error: invalid }, { status: 400 })
     const fullName = String(body.patient_name).trim()
     const birthDate = String(body.birth_date)
 
@@ -155,6 +157,7 @@ export async function POST(req: NextRequest) {
       fullName,
       phone: body.patient_phone,
       birthDate,
+      sex,
     })
     if (!patient.ok) return NextResponse.json({ error: patient.error }, { status: 400 })
 
@@ -164,7 +167,7 @@ export async function POST(req: NextRequest) {
       prodoctor.conn,
       {
         start,
-        patient: { ...patient.patient, fullName, birthDate, phone: body.patient_phone },
+        patient: { ...patient.patient, fullName, birthDate, sex, phone: body.patient_phone },
         convenioCodigo: convenio.codigo,
         tipo: body.type === 'retorno' ? 'retorno' : 'consulta',
       },

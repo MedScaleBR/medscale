@@ -12,6 +12,7 @@ const TZ = 'America/Sao_Paulo'
 const FIELD_LABELS: Record<string, string> = {
   full_name: 'nome',
   birth_date: 'data de nascimento',
+  sex: 'sexo',
   cpf: 'CPF',
   email: 'e-mail',
   insurance_card_number: 'carteirinha',

@@ -5,6 +5,7 @@ import {
   parseBirthDate,
   parseCardNumber,
   parseCpf,
+  parseSex,
   parseEmail,
   parseIsoBirthDate,
   sanitizePatientName,
@@ -87,7 +88,13 @@ function saoPauloDate(d: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(d)
 }
 
-export type PatientField = 'full_name' | 'birth_date' | 'cpf' | 'email' | 'insurance_card_number'
+/** O nome já conhecido (não o provisório "Paciente") deu lugar a outro. */
+export function changesPatient(before: string | null, after: string | null): boolean {
+  const known = before?.trim()
+  return !!known && known !== 'Paciente' && known !== after?.trim()
+}
+
+export type PatientField = 'full_name' | 'birth_date' | 'sex' | 'cpf' | 'email' | 'insurance_card_number'
 
 type Procedure = { id: string; name: string; price: number }
 type Insurer = { id: string; name: string }
@@ -298,7 +305,7 @@ export async function planEffects(
   // Dados da coleta por unidade (workspaces.intake_fields). Só guarda o que
   // alguma unidade da account pede — CPF nunca é guardado sem unidade com 'cpf'.
   // Motivo e preferência valem só para esta resposta.
-  const intake = { cardNumber: null as string | null, cpf: null as string | null, email: null as string | null, reason: null as string | null, preference: null as string | null }
+  const intake = { sex: null as string | null, cardNumber: null as string | null, cpf: null as string | null, email: null as string | null, reason: null as string | null, preference: null as string | null }
   if (ctx.collectedFieldsAnywhere.size > 0 && patient) {
     const parse = (field: IntakeField, marker: string, rawValue: string | null, fn: (v: string) => string | null) => {
       if (!ctx.collectedFieldsAnywhere.has(field) || !rawValue) return null
@@ -309,6 +316,7 @@ export async function planEffects(
       }
       return value
     }
+    const sex = parse('sex', 'SEXO', markers.sex, parseSex)
     const card = parse('insurance', 'CARTEIRINHA', markers.cardNumber, parseCardNumber)
     const cpf = parse('cpf', 'CPF', markers.cpf, parseCpf)
     const email = parse('email', 'EMAIL', markers.email, parseEmail)
@@ -316,10 +324,15 @@ export async function planEffects(
     const preference = parse('preference', 'PREFERENCIA_HORARIO', markers.preference, (v) => sanitizeShortText(v, MAX_INTAKE_TEXT))
 
     const stored = ctx.storedIntake
+    // Um telefone pode marcar para mãe e filho: nome trocado = outra pessoa, e o
+    // sexo guardado não vale para ela.
+    const storedSex = changesPatient(ctx.patient?.full_name ?? null, patient.full_name) ? null : stored?.sex ?? null
+    if (sex && sex !== storedSex) effects.push({ kind: 'save_patient_field', field: 'sex', value: sex })
     if (card && card !== stored?.insurance_card_number) effects.push({ kind: 'save_patient_field', field: 'insurance_card_number', value: card })
     if (cpf && cpf !== stored?.cpf) effects.push({ kind: 'save_patient_field', field: 'cpf', value: cpf })
     if (email && email !== stored?.email) effects.push({ kind: 'save_patient_field', field: 'email', value: email })
 
+    intake.sex = sex ?? storedSex
     intake.cardNumber = card ?? stored?.insurance_card_number ?? null
     intake.cpf = cpf ?? stored?.cpf ?? null
     intake.email = email ?? stored?.email ?? null
@@ -448,6 +461,7 @@ export async function planEffects(
           ? missingIntakeFields(bookingIntakeFields, {
               fullName: patient?.full_name ?? null,
               birthDate: patient?.birth_date ?? null,
+              sex: intake.sex,
               insuranceResolved: true, // chegar aqui já é convênio resolvido
               particular: !selectedInsurer,
               cardNumber: intake.cardNumber,
@@ -586,6 +600,7 @@ export async function planEffects(
       const missing = missingIntakeFields(fields, {
         fullName: patient?.full_name ?? null,
         birthDate: patient?.birth_date ?? null,
+        sex: intake.sex,
         insuranceResolved: !ctx.insurersError && (particular || insurerAccepted),
         particular,
         cardNumber: intake.cardNumber,
