@@ -221,6 +221,18 @@ interface BuildPromptInput {
   waitlistEnabled?: boolean
 }
 
+// Agenda que não pôde ser lida: não é o mesmo que agenda cheia.
+const UNREADABLE_SLOTS_TEXT =
+  'Não foi possível ler os horários desta unidade agora. Isso NÃO significa que não há vaga: nunca diga que está sem horários ou sem vaga, e não ofereça lista de espera nem emita LISTA_ESPERA para esta unidade. Se o paciente quiser agendar, diga que a equipe vai confirmar o horário por aqui e use [HANDOFF].'
+
+// Horários de uma unidade no prompt, com o limite da agenda e os dias bloqueados.
+function unitSlotsText(
+  u: UnitInfo | undefined, byDay: Record<string, string[]>, today: string, waitlistEnabled: boolean
+): string {
+  if (u?.prodoctorUnavailable) return `${unitCalendarNotes(u, today, false)}${UNREADABLE_SLOTS_TEXT}`
+  return `${unitCalendarNotes(u, today, waitlistEnabled)}${formatSlotsByDay(byDay)}`
+}
+
 function formatSlotsByDay(byDay: Record<string, string[]>): string {
   const entries = Object.entries(byDay)
   if (entries.length === 0) return 'Sem horários disponíveis nos próximos dias.'
@@ -441,10 +453,10 @@ Nessas unidades o horário só fica garantido depois que a clínica parceira con
   const slotsSection = multiUnit
     ? `⚠️ Os horários abaixo são POR UNIDADE. Os que aparecem sob "### <nome>" valem SÓ para aquela unidade. NUNCA ofereça a um paciente um horário listado sob outra unidade — mesmo que exista vaga lá. Se o paciente escolheu a Unidade X, use exclusivamente a lista sob "### X"; se essa lista estiver vazia, diga que não há horário nessa unidade nos próximos dias.\n\n` +
       (slotUnits.length > 0
-        ? slotUnits.map((u) => `### ${u.name}\n${spacedScheduleLine(u)}${unitCalendarNotes(u, localNow, waitlistEnabled)}${formatSlotsByDay(freeSlotsByUnit[u.id] ?? {})}`).join('\n\n')
+        ? slotUnits.map((u) => `### ${u.name}\n${spacedScheduleLine(u)}${unitSlotsText(u, freeSlotsByUnit[u.id] ?? {}, localNow, waitlistEnabled)}`).join('\n\n')
         : noInternalSlots)
     : slotUnits.length > 0
-      ? `${spacedScheduleLine(units[0])}${unitCalendarNotes(units[0], localNow, waitlistEnabled)}${formatSlotsByDay(freeSlotsByUnit[units[0]?.id] ?? {})}`
+      ? `${spacedScheduleLine(units[0])}${unitSlotsText(units[0], freeSlotsByUnit[units[0]?.id] ?? {}, localNow, waitlistEnabled)}`
       : noInternalSlots
 
   // ── Clara por unidade: agenda externa, dados a coletar, instruções ────────
