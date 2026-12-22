@@ -49,6 +49,7 @@ import { loadProdoctorConnection, loadProdoctorInsurerMap, recordProdoctorResult
 import { escalateProdoctorFailure } from '@/lib/prodoctor/notify'
 import { buildAgentContext, loadAccountUnits, loadStoredIntake, type AgentContext, type AgentPatient } from '@/lib/llm/agent-context'
 import { generateReply } from '@/lib/llm/agent-reply'
+import { inferSexFromName } from '@/lib/llm/infer-sex'
 import { appointmentDedupKey, externalRequestDedupKey, queueLeadConversion } from '@/lib/meta/conversions'
 import {
   changesPatient,
@@ -1157,6 +1158,15 @@ async function bookOnProdoctorUnit(
       sex:
         parseSex(savedNow('sex')) ??
         (changesPatient(ctx.patient?.full_name ?? null, patient.full_name) ? null : ctx.storedIntake?.sex ?? null),
+      // A Clara esqueceu o SEXO: o sistema deduz, só se for cadastrar no ProDoctor.
+      inferSex: async () => {
+        const sex = await inferSexFromName(patient.full_name ?? '', { accountId: ctx.accountId, workspaceId: unitId })
+        if (sex) {
+          const { error } = await supabase.from('patients').update({ sex }).eq('id', patient.id)
+          if (error) console.error(`[intake] gravação do sexo falhou conversation=${conversationId}`)
+        }
+        return sex
+      },
       cpf: savedNow('cpf') ?? ctx.storedIntake?.cpf ?? null,
       email: savedNow('email') ?? ctx.storedIntake?.email ?? null,
     },
