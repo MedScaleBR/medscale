@@ -22,6 +22,8 @@ export interface ProdoctorPatientInput {
   birthDate: string // AAAA-MM-DD
   /** Deduzido do nome pela Clara ou escolhido pela equipe. O ProDoctor recusa cadastro novo sem ele. */
   sex: PatientSex | null
+  /** Chamado só se `sex` faltar e o paciente precisar de cadastro novo. */
+  inferSex?: () => Promise<PatientSex | null>
   phone: string // como guardado em patients.phone
   cpf: string | null
   email: string | null
@@ -52,9 +54,14 @@ function normalizeName(name: string): string {
     .trim()
 }
 
+const SEXO_NOMES: Record<PatientSex, readonly string[]> = {
+  feminino: ['feminino', 'fem', 'f'],
+  masculino: ['masculino', 'masc', 'm'],
+}
+
 /** Código do sexo na lista da clínica. O código não é fixo na documentação: acha pelo nome. */
 async function sexoCodigo(conn: ProdoctorConnection, sex: PatientSex): Promise<number> {
-  const item = (await listSexos(conn)).find(s => normalizeName(s.nome) === sex)
+  const item = (await listSexos(conn)).find(s => SEXO_NOMES[sex].includes(normalizeName(s.nome).replace(/\.$/, '')))
   if (!item) throw new ProdoctorValidationError('O sexo informado não existe na lista do ProDoctor')
   return item.codigo
 }
@@ -147,8 +154,9 @@ export async function findOrCreateProdoctorPatient(
     }
   }
 
-  if (!input.sex) throw new ProdoctorValidationError('Falta o sexo do paciente para o cadastro no ProDoctor')
-  const sexo = await sexoCodigo(conn, input.sex)
+  const sex = input.sex ?? (await input.inferSex?.()) ?? null
+  if (!sex) throw new ProdoctorValidationError('Falta o sexo do paciente para o cadastro no ProDoctor')
+  const sexo = await sexoCodigo(conn, sex)
 
   const created = await prodoctorRequest<{ paciente?: { codigo?: number | null } | null } | null>(
     conn, 'POST', '/api/v1/Pacientes/Inserir',

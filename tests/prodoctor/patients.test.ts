@@ -122,6 +122,21 @@ describe('findOrCreateProdoctorPatient', () => {
     expect(pathsOf(semLista).some(p => p.endsWith('/Inserir'))).toBe(false)
   })
 
+  it('sem sexo, usa a dedução só quando precisa cadastrar', async () => {
+    const inferSex = vi.fn(async () => 'feminino' as const)
+    const spy = api({ novo: 81, sexos: [{ codigo: 4, nome: 'M' }, { codigo: 5, nome: 'F' }] })
+    const r = await findOrCreateProdoctorPatient(asAdmin(createSupabaseMock()), conn, { ...input, sex: null, inferSex })
+    expect(r).toEqual({ kind: 'created', codigo: 81 })
+    const call = spy.mock.calls.find(c => String(c[0]).endsWith('/Pacientes/Inserir'))!
+    expect(JSON.parse(String((call[1] as RequestInit).body)).paciente.sexo).toEqual({ codigo: 5 })
+    spy.mockRestore()
+
+    inferSex.mockClear()
+    api({ phone: [paciente(21, 'Joao da Silva', '20/05/1990')] })
+    await findOrCreateProdoctorPatient(asAdmin(createSupabaseMock()), conn, { ...input, cpf: null, sex: null, inferSex })
+    expect(inferSex).not.toHaveBeenCalled()
+  })
+
   it('dois resultados que batem devolve ambiguous', async () => {
     const m = createSupabaseMock()
     const spy = api({ phone: [paciente(41, 'Joao da Silva', '20/05/1990'), paciente(42, 'João da Silva', '20/05/1990')] })
