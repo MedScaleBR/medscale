@@ -103,6 +103,11 @@ describe('findOrCreateProdoctorPatient', () => {
       nome: 'João da Silva', dataNascimento: '20/05/1990', correioEletronico: 'j@x.com',
       telefone1: { numero: '61995704956' },
     })
+    // A API real recusa o cadastro sem este bloco.
+    expect(body.suprimirAlertas).toEqual({
+      suprimirAlertaValidadeCarteirinha: false,
+      suprimirAlertaNomeCivilDiferenteDoNome: false,
+    })
   })
 
   it('dois resultados que batem devolve ambiguous', async () => {

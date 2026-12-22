@@ -140,6 +140,12 @@ export async function findOrCreateProdoctorPatient(
   const created = await prodoctorRequest<{ paciente?: { codigo?: number | null } | null } | null>(
     conn, 'POST', '/api/v1/Pacientes/Inserir',
     {
+      // O swagger trata como opcional, mas a API real recusa o cadastro sem este
+      // bloco. Tudo false: nenhum alerta é suprimido, eles voltam para a equipe.
+      suprimirAlertas: {
+        suprimirAlertaValidadeCarteirinha: false,
+        suprimirAlertaNomeCivilDiferenteDoNome: false,
+      },
       paciente: {
         nome: input.fullName,
         dataNascimento: toProdoctorDate(input.birthDate),
