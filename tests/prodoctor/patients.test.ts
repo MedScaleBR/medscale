@@ -103,7 +103,7 @@ describe('findOrCreateProdoctorPatient', () => {
     const call = spy.mock.calls.find(c => String(c[0]).endsWith('/Pacientes/Inserir'))!
     const body = JSON.parse(String((call[1] as RequestInit).body))
     expect(body.paciente).toMatchObject({
-      nome: 'João da Silva', dataNascimento: '20/05/1990', sexo: { codigo: 1 }, correioEletronico: 'j@x.com',
+      nome: 'João da Silva', nomeCivil: 'João da Silva', dataNascimento: '20/05/1990', sexo: { codigo: 1 }, correioEletronico: 'j@x.com',
       telefone1: { numero: '61995704956' },
     })
     // A API real recusa o cadastro sem este bloco.

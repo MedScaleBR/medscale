@@ -169,6 +169,8 @@ export async function findOrCreateProdoctorPatient(
       },
       paciente: {
         nome: input.fullName,
+        // Obrigatório na API real. Igual ao nome: não dispara o alerta de nome civil diferente.
+        nomeCivil: input.fullName,
         dataNascimento: toProdoctorDate(input.birthDate),
         sexo: { codigo: sexo },
         cpf: cpf || undefined,
