@@ -135,7 +135,7 @@ export async function bookOnProdoctor(
   try {
     if (!(await isProdoctorSlotFree(conn, input.start))) return { ok: false, reason: 'slot_taken' }
 
-    const found = await findOrCreateProdoctorPatient(supabase, conn, input.patient)
+    const found = await findOrCreateProdoctorPatient(supabase, conn, input.patient, input.convenioCodigo)
     if (found.kind === 'ambiguous') {
       return { ok: false, reason: 'needs_team', detail: 'Paciente com cadastro duplicado no ProDoctor' }
     }

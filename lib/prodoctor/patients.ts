@@ -106,6 +106,8 @@ export async function findOrCreateProdoctorPatient(
   supabase: SupabaseAdmin,
   conn: ProdoctorConnection,
   input: ProdoctorPatientInput,
+  /** Convênio da consulta (ou o "particular"): vira o padrão de um cadastro novo. */
+  convenioCodigo: number,
 ): Promise<FindPatientResult> {
   const { data: stored } = input.patientId === null
     ? { data: null }
@@ -173,6 +175,8 @@ export async function findOrCreateProdoctorPatient(
         nomeCivil: input.fullName,
         dataNascimento: toProdoctorDate(input.birthDate),
         sexo: { codigo: sexo },
+        // A tela do ProDoctor preenche sozinha; pela API é obrigatório enviar.
+        registroConvenio1: { convenio: { codigo: convenioCodigo }, padrao: true },
         cpf: cpf || undefined,
         correioEletronico: input.email || undefined,
         telefone1: local ? { numero: local } : undefined,
