@@ -16,7 +16,7 @@ vi.mock('@/lib/whatsapp/send', async () => {
 vi.mock('@/lib/crypto', () => ({ decryptToken: (t: string) => `decrypted:${t}`, encryptToken: (t: string) => t }))
 vi.mock('@/lib/google/availability', async () => {
   const h = await import('../helpers/agent-harness')
-  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getBotAvailability: h.getBotAvailability, isSlotAvailable: h.isSlotAvailable }
+  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getBotAvailability: h.getBotAvailability, findFreeSlot: h.findFreeSlot }
 })
 vi.mock('@/lib/google/auth', async () => {
   const h = await import('../helpers/agent-harness')
@@ -63,7 +63,7 @@ import {
   state,
   UNIT,
   createEvent,
-  isSlotAvailable,
+  findFreeSlot,
   PARAMS,
   lastSentMessage,
 } from '../helpers/agent-harness'
@@ -153,7 +153,7 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
       prodoctor_paciente_codigo: 501,
     })
     expect(createEvent).not.toHaveBeenCalled()
-    expect(isSlotAvailable).not.toHaveBeenCalled()
+    expect(findFreeSlot).not.toHaveBeenCalled()
     expect(pd.escalateProdoctorFailure).not.toHaveBeenCalled()
     expect(lastSentMessage()).toBe('Consulta confirmada!')
   })
@@ -421,7 +421,7 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     await processIncomingMessage(PARAMS)
 
     expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
-    expect(isSlotAvailable).toHaveBeenCalledWith('w1', new Date(SLOT), 30)
+    expect(findFreeSlot).toHaveBeenCalledWith('w1', new Date(SLOT))
     const insert = supabase.callsTo('appointments', 'insert')
     expect(insert).toHaveLength(1)
     expect(insert[0].payload).not.toHaveProperty('prodoctor_paciente_codigo')
@@ -443,7 +443,7 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     expect(check[0].filters).toContainEqual(['eq', 'workspace_id', 'w1'])
     expect(check[0].filters).toContainEqual(['eq', 'enabled', true])
     expect(pd.bookOnProdoctor).toHaveBeenCalledTimes(1)
-    expect(isSlotAvailable).not.toHaveBeenCalled()
+    expect(findFreeSlot).not.toHaveBeenCalled()
     expect(createEvent).not.toHaveBeenCalled()
     expect(supabase.callsTo('appointments', 'insert')[0]?.payload).toMatchObject({ prodoctor_paciente_codigo: 501 })
     expect(lastSentMessage()).toBe('Consulta confirmada!')
@@ -457,7 +457,7 @@ describe('processIncomingMessage — unidade ProDoctor', () => {
     await processIncomingMessage(PARAMS)
 
     expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
-    expect(isSlotAvailable).toHaveBeenCalled()
+    expect(findFreeSlot).toHaveBeenCalled()
     expect(supabase.callsTo('appointments', 'insert')).toHaveLength(1)
   })
 

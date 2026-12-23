@@ -61,4 +61,18 @@ describe('cron da lista de espera e unidades ProDoctor', () => {
     expect(calledFor).toContain('wP')
     expect(calledFor).toContain('wG')
   })
+
+  it('entrada da Clara com horário numa unidade de 60 min é avisada', async () => {
+    g.isSlotAvailable.mockResolvedValue(true)
+    g.supabase = createSupabaseMock({
+      waitlist: { select: { data: [{ ...entry('e3', 'wG'), source: 'bot', desired_date: '2026-12-10', desired_time: '08:00:00' }] } },
+      workspaces: { select: { data: [{ id: 'wG', name: 'Unidade G' }] } },
+      bot_config: { select: { data: [{ account_id: 'acc1', phone_number_id: 'pn', meta_token: 'enc' }] } },
+      prodoctor_connections: { select: { data: [] } },
+    })
+    await POST(new Request('https://app.test/api/cron/waitlist', { method: 'POST' }) as never)
+    expect(g.isSlotAvailable).toHaveBeenCalledWith('wG', expect.any(Date))
+    expect(g.isSlotAvailable.mock.calls[0]).toHaveLength(2)
+    expect(g.sendWaitlistSpecificTemplate).toHaveBeenCalledTimes(1)
+  })
 })

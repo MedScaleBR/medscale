@@ -18,7 +18,7 @@ vi.mock('@/lib/whatsapp/send', async () => {
 vi.mock('@/lib/crypto', () => ({ decryptToken: (t: string) => `decrypted:${t}`, encryptToken: (t: string) => t }))
 vi.mock('@/lib/google/availability', async () => {
   const h = await import('../helpers/agent-harness')
-  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getBotAvailability: h.getBotAvailability, isSlotAvailable: h.isSlotAvailable }
+  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getBotAvailability: h.getBotAvailability, findFreeSlot: h.findFreeSlot }
 })
 vi.mock('@/lib/google/auth', async () => {
   const h = await import('../helpers/agent-harness')
@@ -47,7 +47,7 @@ import {
   mergeSupabaseConfig,
   state,
   UNIT,
-  isSlotAvailable,
+  findFreeSlot,
   sendWhatsAppMessage,
   cancelEvent,
   deleteEvent,
@@ -152,7 +152,7 @@ describe('processIncomingMessage — agendamento em unidade terceirizada', () =>
 
     expect(supabase.callsTo('appointments', 'insert')).toHaveLength(0)
     expect(requestExternalConfirmation).not.toHaveBeenCalled()
-    expect(isSlotAvailable).not.toHaveBeenCalled()
+    expect(findFreeSlot).not.toHaveBeenCalled()
     expect(lastSentMessage()).toBe(missingDataMessage(['nome', 'nascimento'], 'IAD Pituba'))
     expect(savedAssistantMessages(supabase)).not.toContain('Consulta confirmada!')
   })
@@ -186,6 +186,17 @@ describe('processIncomingMessage — agendamento em unidade terceirizada', () =>
     expect(lastSentMessage()).toMatch(/convênio/)
   })
 
+  it('usa a duração configurada na unidade no pedido à clínica', async () => {
+    outsourced()
+    completePatient()
+    state.slotDuration = 60
+    state.claudeResponses = [CLAUDE_OK]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(requestExternalConfirmation).toHaveBeenCalledWith(expect.objectContaining({ durationMin: 60 }))
+  })
+
   it('dados completos: pede à clínica parceira e manda a mensagem fixa no lugar da do Claude', async () => {
     outsourced()
     const supabase = completePatient()
@@ -193,7 +204,7 @@ describe('processIncomingMessage — agendamento em unidade terceirizada', () =>
 
     await processIncomingMessage(PARAMS)
 
-    expect(isSlotAvailable).toHaveBeenCalledWith('w1', new Date(SLOT), 30)
+    expect(findFreeSlot).toHaveBeenCalledWith('w1', new Date(SLOT))
     expect(requestExternalConfirmation).toHaveBeenCalledTimes(1)
     expect(requestExternalConfirmation).toHaveBeenCalledWith(
       expect.objectContaining({

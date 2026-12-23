@@ -48,8 +48,8 @@ describe('disponibilidade com repetição', () => {
 
   it('isSlotAvailable recusa a terça da semana errada', async () => {
     setup([BIWEEKLY])
-    expect(await isSlotAvailable('w1', new Date('2025-11-25T08:00:00-03:00'), 30)).toBe(true)
-    expect(await isSlotAvailable('w1', new Date('2025-11-18T08:00:00-03:00'), 30)).toBe(false)
+    expect(await isSlotAvailable('w1', new Date('2025-11-25T08:00:00-03:00'))).toBe(true)
+    expect(await isSlotAvailable('w1', new Date('2025-11-18T08:00:00-03:00'))).toBe(false)
   })
 
   it('a Clara acha a próxima terça a 13 dias (antes a janela de 12 dias escondia)', async () => {
@@ -126,8 +126,8 @@ describe('disponibilidade com repetição', () => {
 
     it('isSlotAvailable recusa depois do limite; a agenda da equipe enxerga tudo', async () => {
       setup([WEEKLY_THU], [], '2025-11-20')
-      expect(await isSlotAvailable('w1', new Date('2025-11-20T14:00:00-03:00'), 30)).toBe(true)
-      expect(await isSlotAvailable('w1', new Date('2025-11-27T14:00:00-03:00'), 30)).toBe(false)
+      expect(await isSlotAvailable('w1', new Date('2025-11-20T14:00:00-03:00'))).toBe(true)
+      expect(await isSlotAvailable('w1', new Date('2025-11-27T14:00:00-03:00'))).toBe(false)
       expect(await getAvailableSlots('w1', new Date('2025-11-27T12:00:00-03:00'))).toHaveLength(2)
       expect(await getAvailableSlots('w1', new Date('2025-11-27T12:00:00-03:00'), { forPatient: true })).toEqual([])
     })

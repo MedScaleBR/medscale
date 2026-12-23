@@ -15,7 +15,7 @@ vi.mock('@/lib/whatsapp/send', async () => {
 vi.mock('@/lib/crypto', () => ({ decryptToken: (t: string) => `decrypted:${t}`, encryptToken: (t: string) => t }))
 vi.mock('@/lib/google/availability', async () => {
   const h = await import('../helpers/agent-harness')
-  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getBotAvailability: h.getBotAvailability, isSlotAvailable: h.isSlotAvailable }
+  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getBotAvailability: h.getBotAvailability, findFreeSlot: h.findFreeSlot }
 })
 vi.mock('@/lib/google/auth', async () => {
   const h = await import('../helpers/agent-harness')
@@ -38,7 +38,7 @@ import {
   state,
   createEvent,
   cancelEvent,
-  isSlotAvailable,
+  findFreeSlot,
   sendWhatsAppMessage,
   PARAMS,
   UNIT_ID,
@@ -168,7 +168,7 @@ describe('processIncomingMessage — agendamento pelo bot', () => {
 
     await processIncomingMessage(PARAMS)
 
-    expect(isSlotAvailable).toHaveBeenCalledWith(UNIT_ID, new Date(SLOT), 30)
+    expect(findFreeSlot).toHaveBeenCalledWith(UNIT_ID, new Date(SLOT))
     const insert = supabase.callsTo('appointments', 'insert')[0]
     expect(insert?.payload).toEqual({
       workspace_id: UNIT_ID,
@@ -187,6 +187,19 @@ describe('processIncomingMessage — agendamento pelo bot', () => {
       procedure_name: null,
       price: null,
     })
+  })
+
+  it('marca com a duração configurada na unidade (60 min): consulta e evento do Google', async () => {
+    const supabase = withAppointmentInsert()
+    state.googleConnected = true
+    state.googleEmail = 'medico@clinica.com'
+    state.slotDuration = 60
+    state.claudeResponses = [`Confirmado!\nAGENDAMENTO_CONFIRMADO: ${SLOT}`]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(supabase.callsTo('appointments', 'insert')[0]?.payload).toHaveProperty('duration_min', 60)
+    expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({ durationMin: 60 }))
   })
 
   it('grava retorno quando o paciente teve consulta realizada nos últimos 30 dias', async () => {
@@ -332,12 +345,13 @@ describe('processIncomingMessage — agendamento pelo bot', () => {
     // Falha do Google não pode impedir o paciente de agendar — o catch da
     // revalidação assume disponível de propósito.
     const supabase = withAppointmentInsert()
-    isSlotAvailable.mockRejectedValueOnce(new Error('Google fora do ar'))
+    findFreeSlot.mockRejectedValueOnce(new Error('Google fora do ar'))
     state.claudeResponses = [`Confirmado!\nAGENDAMENTO_CONFIRMADO: ${SLOT}`]
 
     await processIncomingMessage(PARAMS)
 
     expect(supabase.callsTo('appointments', 'insert')).toHaveLength(1)
+    expect(supabase.callsTo('appointments', 'insert')[0]?.payload).toHaveProperty('duration_min', 30)
   })
 
   it('deve cancelar o evento no Google quando a consulta cancelada tinha gcal_event_id', async () => {

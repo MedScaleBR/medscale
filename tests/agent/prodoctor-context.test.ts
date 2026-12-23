@@ -13,7 +13,7 @@ const getBotAvailability = vi.hoisted(() => vi.fn(async (): Promise<{ free: Reco
 vi.mock('@/lib/google/availability', () => ({
   getBotAvailability,
   getFreeSlotsForBot: vi.fn(async () => []),
-  isSlotAvailable: vi.fn(async () => true),
+  findFreeSlot: vi.fn(async () => ({ durationMin: 30 })),
   botSlotsLookaheadDays: () => 30,
 }))
 

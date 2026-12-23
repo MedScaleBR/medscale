@@ -31,6 +31,8 @@ export const state = {
   freeSlots: {} as Record<string, string[]>,
   adjacentSlots: {} as Record<string, string[]>,
   slotAvailable: true,
+  /** Duração (min) que findFreeSlot devolve para um horário livre. */
+  slotDuration: 30,
   googleConnected: false,
   googleEmail: null as string | null,
   /** Erro a lançar em createEvent (simula falha do Google Calendar). */
@@ -44,7 +46,8 @@ export const createEvent = vi.fn(async () => {
 })
 export const cancelEvent = vi.fn(async () => undefined)
 export const deleteEvent = vi.fn(async () => undefined)
-export const isSlotAvailable = vi.fn(async () => state.slotAvailable)
+export const findFreeSlot = vi.fn(async (): Promise<{ durationMin: number } | null> =>
+  state.slotAvailable ? { durationMin: state.slotDuration } : null)
 export const getFreeSlotsForBot = vi.fn(async (_workspaceId: string, date: Date) => {
   const key = date.toISOString().slice(0, 10)
   return state.freeSlots[key] ?? state.freeSlots['*'] ?? []
@@ -122,6 +125,7 @@ export function resetAgentHarness(config: SupabaseMockConfig = defaultSupabaseCo
   state.freeSlots = { '*': ['08:00', '08:30', '09:00'] }
   state.adjacentSlots = {}
   state.slotAvailable = true
+  state.slotDuration = 30
   state.googleConnected = false
   state.googleEmail = null
   state.createEventError = null
@@ -129,7 +133,8 @@ export function resetAgentHarness(config: SupabaseMockConfig = defaultSupabaseCo
   createEvent.mockClear()
   cancelEvent.mockClear()
   deleteEvent.mockClear()
-  isSlotAvailable.mockClear()
+  findFreeSlot.mockReset()
+  findFreeSlot.mockImplementation(async () => (state.slotAvailable ? { durationMin: state.slotDuration } : null))
   getFreeSlotsForBot.mockClear()
   getBotAvailability.mockClear()
   claudeCreate.mockClear()

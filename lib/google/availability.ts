@@ -347,9 +347,15 @@ export async function getFreeSlotsForBot(workspaceId: string, date: Date): Promi
   return slots.filter((s) => s.available).map((s) => format(s.start, 'HH:mm'))
 }
 
-// Verifica se um horário específico (instante exato) está disponível
-export async function isSlotAvailable(workspaceId: string, start: Date, durationMin: number): Promise<boolean> {
+// Slot livre que começa exatamente em `start` e a duração configurada na regra
+// (slot_duration) que o gerou; null se ocupado ou fora da grade.
+export async function findFreeSlot(workspaceId: string, start: Date): Promise<{ durationMin: number } | null> {
   const slots = await getAvailableSlots(workspaceId, start, { forPatient: true })
-  const end = addMinutes(start, durationMin)
-  return slots.some((s) => s.available && s.start.getTime() === start.getTime() && s.end.getTime() <= end.getTime())
+  const slot = slots.find((s) => s.available && s.start.getTime() === start.getTime())
+  return slot ? { durationMin: Math.round((slot.end.getTime() - slot.start.getTime()) / 60000) } : null
+}
+
+// Verifica se um horário específico (instante exato) está disponível
+export async function isSlotAvailable(workspaceId: string, start: Date): Promise<boolean> {
+  return (await findFreeSlot(workspaceId, start)) !== null
 }
