@@ -7,24 +7,31 @@ function normalize(text: string): string {
   return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 }
 
-// Pergunta ou outro paciente na frase toda: não afirma nada.
-const NEVER_A_CLAIM = /\b(outro paciente|outra pessoa)\b|\?/
+// Outro paciente na frase toda: não afirma nada.
+const NEVER_A_CLAIM = /\b(outro paciente|outra pessoa)\b/
 // Negação, condição ou oferta só vale ANTES do verbo/particípio ("ainda não está agendada");
 // depois dele é outra oração ("agendada, não esqueça de levar...").
 const BEFORE_CLAIM_CANCELS = /(?<![-\w])(nao|ainda|quando|se|depois que|posso|quer que|gostaria)\b|assim que|para deixar/
 
-const FIRST_PERSON = /\b(agendei|marquei|reservei)\b/
+const FIRST_PERSON = /\b(agendei|marquei|reservei|remarquei)\b/
 const LEADING_PARTICIPLE = /^\W*(agendado|marcado|reservado|confirmado)\b/
-const NOUN_PARTICIPLE = /\b(consulta|horario|agendamento)\b.{0,60}?\b(agendad|marcad|reservad|confirmad)[oa]\b/
+const NOUN_PARTICIPLE = /\b(consulta|horario|agendamento)\b.{0,60}?\b(agendad|marcad|remarcad|reservad|confirmad)[oa]\b/
+const VERB_PARTICIPLE = /\b(esta|fica|ficou|deixei)\s+(?:\w+\s+)?(?:agendad|marcad|remarcad|reservad)[oa]\b/
+const DONE_BOOKING = /\bagendamento\b.{0,30}?\b(?:feito|realizado)\b/
 
 /** Onde começa a palavra que afirma a marcação, ou -1. */
 function claimIndex(sentence: string): number {
+  const found: number[] = []
   const first = FIRST_PERSON.exec(sentence)
-  if (first) return first.index
-  if (LEADING_PARTICIPLE.test(sentence)) return 0
+  if (first) found.push(first.index)
+  if (LEADING_PARTICIPLE.test(sentence)) found.push(0)
+  const verb = VERB_PARTICIPLE.exec(sentence)
+  if (verb) found.push(verb.index)
   const noun = NOUN_PARTICIPLE.exec(sentence)
-  if (!noun) return -1
-  return noun.index + noun[0].length - noun[2].length - 1
+  if (noun) found.push(noun.index + noun[0].length - noun[2].length - 1)
+  const done = DONE_BOOKING.exec(sentence)
+  if (done) found.push(done.index + done[0].length - 'feito'.length)
+  return found.length > 0 ? Math.min(...found) : -1
 }
 
 /** Dias citados na frase, como "dia-mês" (mês 1–12): "14 de janeiro", "14/01" ou "14/1". */
@@ -48,6 +55,9 @@ export function claimsNewBooking(text: string, upcoming: { label: string }[]): b
     if (NEVER_A_CLAIM.test(sentence)) return false
     const at = claimIndex(sentence)
     if (at < 0 || BEFORE_CLAIM_CANCELS.test(sentence.slice(0, at))) return false
+    // Pergunta: só cancela se o verbo está na mesma oração do "?" (sem vírgula entre eles).
+    const question = sentence.indexOf('?')
+    if (question >= 0 && !sentence.slice(at, question).includes(',')) return false
     if (upcoming.length === 0) return true
     // Com consulta futura, só uma data diferente das dela indica marcação nova.
     const dates = citedDates(sentence)

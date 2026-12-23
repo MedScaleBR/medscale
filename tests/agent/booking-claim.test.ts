@@ -31,6 +31,22 @@ describe('claimsNewBooking', () => {
     'Agendado para sexta às 8h, posso ajudar em mais algo.',
   ])('acusa apesar de abreviação ou cláusula posterior: %s', (t) => expect(claimsNewBooking(t, [])).toBe(true))
 
+  it.each([
+    'Está agendado! Sexta às 8h.',
+    'Fica agendado então: sexta, 8h.',
+    'Deixei agendado para sexta às 8h.',
+    'Agendamento feito para sexta às 8h.',
+    'Remarquei sua consulta para sexta às 8h.',
+    'Sua consulta foi remarcada para sexta às 8h.',
+    'Agendado para sexta às 8h, posso ajudar em mais algo?',
+  ])('acusa outras formas de confirmação: %s', (t) => expect(claimsNewBooking(t, [])).toBe(true))
+
+  it.each([
+    'O agendamento ainda não foi feito.',
+    'Não deixei agendado, preciso do seu nome.',
+    'Será que fica agendado para sexta às 8h?',
+  ])('não acusa: %s', (t) => expect(claimsNewBooking(t, [])).toBe(false))
+
   it('consulta existente', () => {
     expect(claimsNewBooking('Sua consulta está marcada para 14 de janeiro de 2027, às 14h.', APPT)).toBe(false)
     expect(claimsNewBooking('Sim, sua consulta está confirmada.', APPT)).toBe(false)
