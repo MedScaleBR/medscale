@@ -58,6 +58,8 @@ describe('buildSystemPromptParts — separação para o cache', () => {
         upcomingAppointments: [{ id: 'appt-1', label: '13 de novembro às 14:00 — Unidade Sul' }],
         isFirstMessage: true,
         currentUnitName: 'Unidade Sul',
+        adjacentSlotsByUnit: { w2: { '2026-11-13': ['14:00'] } },
+        slotsLoadedUntil: '2026-12-20',
       })
     )
     expect(b.stable).toBe(a.stable)
@@ -69,11 +71,11 @@ describe('buildSystemPromptParts — separação para o cache', () => {
     )
     expect(dynamic).toContain('Data atual: 2026-11-10')
     expect(dynamic).toContain('Horários disponíveis para agendamento')
-    expect(dynamic).toContain('08:00, 09:00')
+    expect(dynamic).toContain('1ª oferta: 08:00 | 2ª oferta: 09:00')
     expect(dynamic).toContain('appt-1')
     expect(stable).not.toContain('2026-11-10')
     expect(stable).not.toContain('appt-1')
-    expect(stable).not.toContain('08:00, 09:00')
+    expect(stable).not.toContain('1ª oferta: 08:00')
   })
 
   it('a primeira mensagem e a unidade já escolhida ficam só na parte variável', () => {
