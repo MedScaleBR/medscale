@@ -19,18 +19,31 @@ const NOUN_PARTICIPLE = /\b(consulta|horario|agendamento)\b.{0,60}?\b(agendad|ma
 const VERB_PARTICIPLE = /\b(esta|fica|ficou|deixei)\s+(?:\w+\s+)?(?:agendad|marcad|remarcad|reservad)[oa]\b/
 const DONE_BOOKING = /\bagendamento\b.{0,30}?\b(?:feito|realizado)\b/
 
-/** Onde começa a palavra que afirma a marcação, ou -1. */
-function claimIndex(sentence: string): number {
+// Referência concreta a um horário: hora, data, dia da semana, "amanhã"/"hoje".
+// "24h de antecedência" e "24h antes" são prazos de política, não horário.
+const POLICY_HOURS = /\b\d{1,2}\s*h\s+(?:de\s+antecedencia|antes)\b/g
+const SLOT_REF = /\b\d{1,2}h(?:\d{2})?\b|\b\d{1,2}:\d{2}\b|\b\d{1,2}\s+de\s+(?:janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b|\b\d{1,2}\/\d{1,2}\b|\b(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)\b|\b(?:amanha|hoje)\b/
+
+function hasSlotRef(text: string): boolean {
+  return SLOT_REF.test(text.replace(POLICY_HOURS, ' '))
+}
+
+/** Onde começa a palavra que afirma a marcação, ou -1. As formas de substantivo/particípio
+ *  (que também aparecem em frases genéricas) só valem com referência concreta a horário
+ *  na própria frase ou na seguinte. */
+function claimIndex(sentence: string, next: string): number {
   const found: number[] = []
   const first = FIRST_PERSON.exec(sentence)
   if (first) found.push(first.index)
   if (LEADING_PARTICIPLE.test(sentence)) found.push(0)
-  const verb = VERB_PARTICIPLE.exec(sentence)
-  if (verb) found.push(verb.index)
-  const noun = NOUN_PARTICIPLE.exec(sentence)
-  if (noun) found.push(noun.index + noun[0].length - noun[2].length - 1)
-  const done = DONE_BOOKING.exec(sentence)
-  if (done) found.push(done.index + done[0].search(/\b(?:feito|realizado)$/))
+  if (hasSlotRef(sentence) || hasSlotRef(next)) {
+    const verb = VERB_PARTICIPLE.exec(sentence)
+    if (verb) found.push(verb.index)
+    const noun = NOUN_PARTICIPLE.exec(sentence)
+    if (noun) found.push(noun.index + noun[0].length - noun[2].length - 1)
+    const done = DONE_BOOKING.exec(sentence)
+    if (done) found.push(done.index + done[0].search(/\b(?:feito|realizado)$/))
+  }
   return found.length > 0 ? Math.min(...found) : -1
 }
 
@@ -51,9 +64,9 @@ export function claimsNewBooking(text: string, upcoming: { label: string }[]): b
   // "Dr." e afins não encerram a frase.
   const sentences = normalize(text).replace(/\b(dr|dra|sr|sra|prof|profa)\./g, '$1').split(/(?<=[.!?])\s+|\n+/)
 
-  return sentences.some((sentence) => {
+  return sentences.some((sentence, i) => {
     if (NEVER_A_CLAIM.test(sentence)) return false
-    const at = claimIndex(sentence)
+    const at = claimIndex(sentence, sentences[i + 1] ?? '')
     if (at < 0 || BEFORE_CLAIM_CANCELS.test(sentence.slice(0, at))) return false
     if (upcoming.length === 0) return true
     // Com consulta futura, só uma data diferente das dela indica marcação nova.

@@ -18,7 +18,7 @@
 import { config as loadEnv } from 'dotenv'
 import Anthropic from '@anthropic-ai/sdk'
 import { wrapPatientMessage } from '../lib/bot/prompt-builder'
-import { buildEvalPrompt, ROWS, type EvalRow } from './clara-oferta-eval-cases'
+import { buildEvalPrompt, ROWS, sumInputTokens, trapWouldFire, type EvalRow } from './clara-oferta-eval-cases'
 
 loadEnv({ path: '.env.local' })
 
@@ -33,10 +33,12 @@ function parseRuns(): number {
   return n
 }
 
-async function converse(anthropic: Anthropic, model: string, row: EvalRow): Promise<{ transcript: string[]; reply: string }> {
+async function converse(anthropic: Anthropic, model: string, row: EvalRow): Promise<{ transcript: string[]; reply: string; inputTokens: number[]; trap: boolean }> {
   const messages: { role: 'user' | 'assistant'; content: string }[] = []
   const transcript: string[] = []
   let reply = ''
+  const inputTokens: number[] = []
+  let trap = false
   for (let i = 0; i < row.patient.length; i++) {
     const prompt = buildEvalPrompt(i === 0)
     messages.push({ role: 'user', content: wrapPatientMessage(row.patient[i]) })
@@ -51,10 +53,12 @@ async function converse(anthropic: Anthropic, model: string, row: EvalRow): Prom
       messages,
     })
     reply = response.content.map((b) => (b.type === 'text' ? b.text : '')).join('').trim()
+    inputTokens.push(response.usage.input_tokens)
+    if (trapWouldFire(reply)) trap = true
     messages.push({ role: 'assistant', content: reply })
     transcript.push(`   Paciente: ${row.patient[i]}`, `   Clara:    ${reply.replace(/\n/g, '\n             ')}`)
   }
-  return { transcript, reply }
+  return { transcript, reply, inputTokens, trap }
 }
 
 async function main() {
@@ -69,18 +73,23 @@ async function main() {
   console.log(`\n🗓️  Oferta de horários da Clara — ${ROWS.length} conversas × ${runs} rodada(s), modelo ${BOT_MODEL}, chamadas reais.\n`)
 
   const failures: string[] = []
+  const allInputTokens: number[] = []
   for (let run = 1; run <= runs; run++) {
     console.log(`━━ Rodada ${run}/${runs}`)
     for (const row of ROWS) {
-      const { transcript, reply } = await converse(anthropic, BOT_MODEL, row)
+      const { transcript, reply, inputTokens, trap } = await converse(anthropic, BOT_MODEL, row)
       const result = row.check(reply)
       console.log(`${result.ok ? '✅ PASS' : '❌ FAIL'} ${row.id} — esperado: ${row.expected}`)
       console.log(transcript.join('\n'))
-      console.log(`   ↳ ${result.detail}\n`)
+      console.log(`   ↳ ${result.detail}`)
+      if (trap) console.log('   ⚠️  trava acionaria (resposta afirma agendamento sem o marcador AGENDAMENTO_CONFIRMADO)')
+      console.log(`   tokens de entrada: ${inputTokens.join(' + ')} = ${sumInputTokens(inputTokens)}\n`)
+      allInputTokens.push(...inputTokens)
       if (!result.ok) failures.push(`rodada ${run}: ${row.id} — ${result.detail}`)
     }
   }
 
+  console.log(`Tokens de entrada: ${sumInputTokens(allInputTokens)} em ${allInputTokens.length} chamadas.`)
   const total = ROWS.length * runs
   console.log(`${total - failures.length}/${total} conferências passaram.`)
   if (failures.length > 0) {

@@ -174,6 +174,16 @@ export const checks = {
   },
 }
 
+/** A trava "agendado sem registro" dispararia nesta resposta? (sem marcador e afirmando marcação) */
+export function trapWouldFire(reply: string): boolean {
+  return !MARKER.test(reply) && claimsNewBooking(reply, [])
+}
+
+/** Soma de tokens de entrada por chamada. */
+export function sumInputTokens(perCall: number[]): number {
+  return perCall.reduce((a, b) => a + b, 0)
+}
+
 export interface EvalRow {
   id: string
   /** Falas do paciente, em ordem; a Clara responde depois de cada uma. */

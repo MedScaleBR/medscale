@@ -143,6 +143,16 @@ describe('buildDynamicSystemPrompt — horários disponíveis', () => {
     expect(prompt).not.toMatch(/\(e mais \d+\)/)
   })
 
+  it('a regra de dados cadastrais ressalva convênio antes e unidades com agenda externa', () => {
+    expect(build()).toContain('manda perguntar o convênio antes, ou em unidades com agenda externa)')
+  })
+
+  it('o formato de confirmação aceita horário dentro de faixa listada', () => {
+    const prompt = build()
+    expect(prompt).toContain('um horário livre daquele dia naquela unidade (listado ou dentro de uma faixa listada), no formato HH:mm')
+    expect(prompt).not.toContain('um dos horários HH:mm listados')
+  })
+
   it('deve avisar quando não há nenhum horário disponível', () => {
     expect(build({}, { freeSlotsByUnit: {} })).toContain('Sem horários disponíveis')
   })

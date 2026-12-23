@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildEvalPrompt, checks, ROWS, timesIn, timesInExpanded } from '@/scripts/clara-oferta-eval-cases'
+import { buildEvalPrompt, checks, ROWS, sumInputTokens, timesIn, timesInExpanded, trapWouldFire } from '@/scripts/clara-oferta-eval-cases'
 
 describe('timesIn', () => {
   it('lê 8h, 9h30 e 08:00 e ignora datas e "dia 8"', () => {
@@ -45,4 +45,13 @@ describe('tabela e fixture', () => {
     expect(dynamic).toMatch(/08:00/)
     expect(dynamic).toMatch(/17:00/)
   })
+})
+
+describe('trapWouldFire / sumInputTokens', () => {
+  it('dispara só quando afirma marcação sem o marcador', () => {
+    expect(trapWouldFire('Pronto, sua consulta está agendada para sexta às 8h.')).toBe(true)
+    expect(trapWouldFire('Sua consulta está agendada!\nAGENDAMENTO_CONFIRMADO: 2027-01-08 08:00')).toBe(false)
+    expect(trapWouldFire('Qual o seu nome completo?')).toBe(false)
+  })
+  it('soma tokens', () => expect(sumInputTokens([10, 5, 1])).toBe(16))
 })

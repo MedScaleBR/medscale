@@ -607,7 +607,7 @@ interface ApplyIo {
 }
 
 // Etapa 4 (só produção): grava, agenda, cancela, transfere e envia. O horário
-// é revalidado aqui (isSlotAvailable ou, na unidade ProDoctor, o próprio
+// é revalidado aqui (findFreeSlot ou, na unidade ProDoctor, o próprio
 // ProDoctor), logo antes de gravar a consulta. O simulador nunca chega aqui:
 // marcar/desmarcar no ProDoctor só acontece nesta etapa.
 async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {

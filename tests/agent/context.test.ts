@@ -644,6 +644,22 @@ describe('processIncomingMessage — montagem de contexto', () => {
     expect(systemPrompt()).toContain('Horários disponíveis para agendamento')
   })
 
+  it('a oferta adjacente da disponibilidade chega ao prompt, com o limite carregado', async () => {
+    mergeSupabaseConfig({})
+    const { addDays } = await import('date-fns')
+    const { TZDate } = await import('@date-fns/tz')
+    const { format } = await import('date-fns')
+    const firstDay = format(new TZDate(addDays(new Date(), 1), 'America/Sao_Paulo'), 'yyyy-MM-dd')
+    state.freeSlots = { '*': ['08:00', '08:30', '09:00', '09:30', '10:00'] }
+    state.adjacentSlots = { [firstDay]: ['09:30'] }
+    state.claudeResponses = ['Tenho 08:00.']
+
+    await processIncomingMessage(PARAMS)
+
+    expect(systemPrompt()).toContain('1ª oferta: 08:00 | 2ª oferta: 09:30')
+    expect(systemPrompt()).toContain('Horários carregados até')
+  })
+
   it('deve seguir sem horários quando o cálculo de disponibilidade falha', async () => {
     mergeSupabaseConfig({})
     state.freeSlots = {}
