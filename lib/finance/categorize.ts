@@ -5,7 +5,7 @@ import { recordClaudeCost, type CostContext } from '@/lib/costs/record'
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
-const MODEL = 'claude-sonnet-4-5'
+const MODEL = 'claude-sonnet-5-5'
 
 // Opções que o modelo pode escolher, a partir da árvore da conta (só
 // não-arquivadas, e só as da direção pedida). Cada linha é "Raiz" ou
@@ -43,7 +43,10 @@ export async function categorizeEntry(
 
   const message = await anthropic.messages.create({
     model: MODEL,
-    max_tokens: 30,
+    // O raciocínio interno do modelo conta dentro de max_tokens; folga para ele
+    // não consumir a linha da resposta (o tamanho sai do prompt, não do limite).
+    max_tokens: 1024,
+    output_config: { effort: 'low' },
     system:
       `Você categoriza lançamentos financeiros. Responda APENAS com uma linha EXATA da lista, ` +
       `sem pontuação extra. Se for uma subcategoria, use o formato "Categoria > Subcategoria".\n` +
@@ -59,7 +62,9 @@ export async function categorizeEntry(
     stage: 'categorize',
   })
 
-  const raw = message.content[0].type === 'text' ? message.content[0].text.trim() : ''
+  // Pode haver um bloco `thinking` antes do texto — não dá para ler content[0].
+  const textBlock = message.content.find((b) => b.type === 'text')
+  const raw = textBlock?.type === 'text' ? textBlock.text.trim() : ''
   const [cat, sub] = raw.split('>').map((s) => s.trim())
   const valid = new Set(options.split('\n'))
   if (!valid.has(raw)) {
