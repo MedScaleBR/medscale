@@ -61,6 +61,8 @@ describe('claimsNewBooking', () => {
     'Você recebe um lembrete um dia antes da consulta agendada.',
     'A consulta fica marcada só depois que você confirmar.',
     'Nessa unidade, o agendamento confirmado depende da clínica parceira.',
+    'A consulta marcada pode ser remarcada com 24h de antecedência. Tenho sexta às 8h, fica bom?',
+    'Você recebe um lembrete um dia antes da consulta agendada. Posso agendar para amanhã às 9h?',
   ])('não acusa frase genérica/de política: %s', (t) => expect(claimsNewBooking(t, [])).toBe(false))
 
   it.each([

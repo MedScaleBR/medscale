@@ -66,7 +66,9 @@ export function claimsNewBooking(text: string, upcoming: { label: string }[]): b
 
   return sentences.some((sentence, i) => {
     if (NEVER_A_CLAIM.test(sentence)) return false
-    const at = claimIndex(sentence, sentences[i + 1] ?? '')
+    // Frase seguinte que é oferta/pergunta não confirma nada: o horário dela não vale.
+    const next = sentences[i + 1] ?? ''
+    const at = claimIndex(sentence, NEVER_A_CLAIM.test(next) ? '' : next)
     if (at < 0 || BEFORE_CLAIM_CANCELS.test(sentence.slice(0, at))) return false
     if (upcoming.length === 0) return true
     // Com consulta futura, só uma data diferente das dela indica marcação nova.
