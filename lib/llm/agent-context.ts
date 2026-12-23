@@ -2,7 +2,8 @@ import { format } from 'date-fns'
 import { TZDate } from '@date-fns/tz'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getAccountUnits, type BotConfig, type UnitContext } from '@/lib/bot/config'
-import { getFreeSlotsByDayForBot } from '@/lib/google/availability'
+import { getBotAvailability, type BotAvailability } from '@/lib/google/availability'
+import type { SlotsByDay } from '@/lib/scheduling/slot-offer'
 import { detectInjectionAttempt, type InjectionSignal } from '@/lib/bot/security'
 import type { IntakeField } from '@/lib/bot/unit-settings'
 import { loadProdoctorConnection, recordProdoctorResult } from '@/lib/prodoctor/connection'
@@ -70,6 +71,8 @@ export interface AgentContext {
   isFirstMessage: boolean
   now: Date
   freeSlotsByUnit: Record<string, Record<string, string[]>>
+  /** Horários livres encostados numa consulta, por unidade (subconjunto de freeSlotsByUnit). */
+  adjacentSlotsByUnit: Record<string, SlotsByDay>
   /** Unidades ProDoctor cuja agenda não pôde ser lida nesta mensagem (sem horários). */
   prodoctorUnavailableUnitIds: string[]
   upcomingAppointments: { id: string; label: string }[]
@@ -123,17 +126,16 @@ export async function loadAccountUnits(supabase: SupabaseAdmin, accountId: strin
   }
 }
 
-// Slots livres de uma unidade: até `maxDays` dias com vaga, procurando até
-// BOT_SLOTS_LOOKAHEAD_DAYS dias à frente de `now` (o simulador pode passar
-// outra data). Cada unidade tem a própria contagem.
-// `openUntil` é a agenda aberta da unidade (já carregada em getAccountUnits).
+// Slots livres de uma unidade em toda a janela (BOT_SLOTS_LOOKAHEAD_DAYS dias à
+// frente de `now`; o simulador pode passar outra data) e quais deles encostam
+// numa consulta. `openUntil` é a agenda aberta da unidade (já carregada em
+// getAccountUnits). Falha na leitura = sem horários.
 export async function collectFreeSlots(
   unitId: string,
   now: Date,
-  maxDays = 4,
   openUntil?: string | null
-): Promise<Record<string, string[]>> {
-  return getFreeSlotsByDayForBot(unitId, now, { maxDays, openUntil }).catch(() => ({}))
+): Promise<BotAvailability> {
+  return getBotAvailability(unitId, now, { openUntil }).catch(() => ({ free: {}, adjacent: {} }))
 }
 
 // Slots livres de uma unidade ProDoctor (leitura, com o cache do ProDoctor).
@@ -144,18 +146,17 @@ async function collectProdoctorSlots(
   supabase: SupabaseAdmin,
   unit: UnitContext,
   now: Date
-): Promise<{ slots: Record<string, string[]>; unavailable: boolean }> {
+): Promise<{ slots: SlotsByDay; adjacent: SlotsByDay; unavailable: boolean }> {
   const conn = await loadProdoctorConnection(supabase, unit.id).catch(() => null)
-  if (!conn) return { slots: {}, unavailable: true }
+  if (!conn) return { slots: {}, adjacent: {}, unavailable: true }
   try {
     const slots = await getProdoctorFreeSlotsByDay(supabase, conn, now, {
-      maxDays: 4,
       openUntil: unit.bookingOpenUntil ?? null,
     })
-    return { slots, unavailable: false }
+    return { slots, adjacent: {}, unavailable: false }
   } catch (err) {
     await recordProdoctorResult(supabase, unit.id, err)
-    return { slots: {}, unavailable: true }
+    return { slots: {}, adjacent: {}, unavailable: true }
   }
 }
 
@@ -219,15 +220,17 @@ export async function buildAgentContext(input: BuildAgentContextInput): Promise<
   // lê do ProDoctor e, se ele falhar, fica sem horários e marcada indisponível.
   const slotsPerUnit = await Promise.all(
     units.map((u) => {
-      if (isExternalUnit(base, u.id)) return Promise.resolve({ slots: {}, unavailable: false })
+      if (isExternalUnit(base, u.id)) return Promise.resolve({ slots: {}, adjacent: {}, unavailable: false })
       if (u.prodoctorEnabled) return collectProdoctorSlots(supabase, u, now)
-      return collectFreeSlots(u.id, now, 4, u.bookingOpenUntil ?? null).then((slots) => ({ slots, unavailable: false }))
+      return collectFreeSlots(u.id, now, u.bookingOpenUntil ?? null).then(({ free, adjacent }) => ({ slots: free, adjacent, unavailable: false }))
     })
   )
   const freeSlotsByUnit: Record<string, Record<string, string[]>> = {}
+  const adjacentSlotsByUnit: Record<string, SlotsByDay> = {}
   const prodoctorUnavailableUnitIds: string[] = []
   units.forEach((u, i) => {
     freeSlotsByUnit[u.id] = slotsPerUnit[i].slots
+    adjacentSlotsByUnit[u.id] = slotsPerUnit[i].adjacent
     if (slotsPerUnit[i].unavailable) prodoctorUnavailableUnitIds.push(u.id)
   })
 
@@ -355,6 +358,7 @@ export async function buildAgentContext(input: BuildAgentContextInput): Promise<
     isFirstMessage,
     now,
     freeSlotsByUnit,
+    adjacentSlotsByUnit,
     prodoctorUnavailableUnitIds,
     upcomingAppointments,
     upcomingAppointmentsAvailable: !upcomingError,

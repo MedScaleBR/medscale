@@ -4,6 +4,8 @@ import { createAdminClient } from '@/lib/supabase/server'
 import { PENDING_EXTERNAL_STATUS, type AppointmentStatus } from '@/types/database'
 import { listEvents } from './calendar'
 import { addDaysToDate, ruleAppliesOn, type RecurrenceRule } from '@/lib/scheduling/recurrence'
+import type { SlotsByDay } from '@/lib/scheduling/slot-offer'
+import { botSlotsLookaheadDays } from '@/lib/scheduling/slot-window'
 
 // Todos os horários são calculados na wall-clock de São Paulo via TZDate,
 // independente do fuso horário em que o servidor (Vercel roda em UTC) executa —
@@ -25,6 +27,8 @@ export interface TimeSlot {
 interface Interval {
   start: Date
   end: Date
+  /** Consulta na MedScale ou evento com hora no Google: é o que torna um vizinho "adjacente". */
+  consult?: boolean
 }
 
 function overlaps(slot: TimeSlot, interval: Interval): boolean {
@@ -94,7 +98,7 @@ async function googleBusy(workspaceId: string, from: Date, to: Date): Promise<In
       const start = parseISO(event.start?.dateTime ?? event.start?.date ?? '')
       const end = parseISO(event.end?.dateTime ?? event.end?.date ?? '')
       if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) continue
-      busy.push({ start, end })
+      busy.push({ start, end, consult: !!event.start?.dateTime })
     }
     return busy
   } catch (err) {
@@ -111,7 +115,7 @@ function appointmentsBusy(rows: { scheduled_at: string; duration_min: number | n
   for (const appointment of rows ?? []) {
     const start = new Date(appointment.scheduled_at)
     if (Number.isNaN(start.getTime())) continue
-    busy.push({ start, end: addMinutes(start, appointment.duration_min ?? DEFAULT_SLOT_DURATION) })
+    busy.push({ start, end: addMinutes(start, appointment.duration_min ?? DEFAULT_SLOT_DURATION), consult: true })
   }
   return busy
 }
@@ -245,36 +249,45 @@ export async function getAvailableSlots(
   return buildDaySlots(dateStr, rules, exceptionList, busy)
 }
 
-/** Até quantos dias à frente a Clara procura horários (BOT_SLOTS_LOOKAHEAD_DAYS, padrão 35). */
-export function botSlotsLookaheadDays(): number {
-  const n = Number(process.env.BOT_SLOTS_LOOKAHEAD_DAYS ?? 35)
-  return Number.isInteger(n) && n > 0 && n <= 120 ? n : 35
+export interface BotAvailability {
+  free: SlotsByDay
+  /** Livres encostados (slot imediatamente anterior ou seguinte) numa consulta ou evento com hora. */
+  adjacent: SlotsByDay
+}
+
+// O vizinho da grade encosta no slot (fim de um == início do outro) e está
+// ocupado por uma consulta — bloqueio, almoço e evento de dia inteiro não contam.
+function isConsultNeighbour(slot: TimeSlot, neighbour: TimeSlot, busy: Interval[]): boolean {
+  const touches =
+    neighbour.end.getTime() === slot.start.getTime() || neighbour.start.getTime() === slot.end.getTime()
+  return touches && busy.some((i) => i.consult && overlaps(neighbour, i))
 }
 
 /**
  * Horários livres da unidade para a Clara, a partir do dia seguinte a `from`:
- * para quando achar `maxDays` dias com vaga, chegar a `lookaheadDays` ou passar
+ * para quando achar `maxDays` dias com vaga (ausente = sem limite), chegar a `lookaheadDays` ou passar
  * da agenda aberta (`openUntil`; ausente = lê da unidade, null = sem limite).
  * Dias bloqueados inteiros ficam de fora.
  * Lê regras, exceções, consultas e Google Calendar uma vez para o período
- * inteiro. Devolve { 'AAAA-MM-DD': ['08:00', ...] } só com os dias com vaga.
+ * inteiro. `free` é { 'AAAA-MM-DD': ['08:00', ...] } só com os dias com vaga;
+ * `adjacent` marca quais desses horários encostam numa consulta.
  */
-export async function getFreeSlotsByDayForBot(
+export async function getBotAvailability(
   workspaceId: string,
   from: Date,
   {
-    maxDays = 4,
+    maxDays = Infinity,
     lookaheadDays = botSlotsLookaheadDays(),
     openUntil,
   }: { maxDays?: number; lookaheadDays?: number; openUntil?: string | null } = {}
-): Promise<Record<string, string[]>> {
+): Promise<BotAvailability> {
   const supabase = createAdminClient()
   const today = format(new TZDate(from, TZ), 'yyyy-MM-dd')
   const firstDate = addDaysToDate(today, 1)
   const limit = openUntil === undefined ? await loadBookingOpenUntil(supabase, workspaceId) : openUntil
   const lookaheadEnd = addDaysToDate(today, lookaheadDays)
   const lastDate = limit && limit < lookaheadEnd ? limit : lookaheadEnd
-  if (lastDate < firstDate) return {}
+  if (lastDate < firstDate) return { free: {}, adjacent: {} }
 
   const rules = await loadRules(supabase, workspaceId)
   const { data: exceptionRows } = await supabase
@@ -295,7 +308,7 @@ export async function getFreeSlotsByDayForBot(
     if (hasFullDayBlock(exc)) continue
     if (hasExtraWindow(exc) || rulesOn(date).length > 0) dates.push(date)
   }
-  if (dates.length === 0) return {}
+  if (dates.length === 0) return { free: {}, adjacent: {} }
 
   const [fy, fm, fd] = dates[0].split('-').map(Number)
   const [ly, lm, ld] = dates[dates.length - 1].split('-').map(Number)
@@ -312,15 +325,20 @@ export async function getFreeSlotsByDayForBot(
   // Uma consulta ao Google para o período inteiro.
   const busy = [...appointmentsBusy(appointments), ...(await googleBusy(workspaceId, rangeStart, rangeEnd))]
 
-  const byDay: Record<string, string[]> = {}
+  const free: SlotsByDay = {}
+  const adjacent: SlotsByDay = {}
   for (const date of dates) {
-    if (Object.keys(byDay).length >= maxDays) break
-    const free = buildDaySlots(date, rulesOn(date), exceptionsOn(date), busy)
-      .filter((s) => s.available)
+    if (Object.keys(free).length >= maxDays) break
+    const slots = buildDaySlots(date, rulesOn(date), exceptionsOn(date), busy)
+    const freeTimes = slots.filter((s) => s.available).map((s) => format(s.start, 'HH:mm'))
+    if (freeTimes.length === 0) continue
+    free[date] = freeTimes
+    const adjacentTimes = slots
+      .filter((s, i) => s.available && [slots[i - 1], slots[i + 1]].some((n) => n && isConsultNeighbour(s, n, busy)))
       .map((s) => format(s.start, 'HH:mm'))
-    if (free.length > 0) byDay[date] = free
+    if (adjacentTimes.length > 0) adjacent[date] = adjacentTimes
   }
-  return byDay
+  return { free, adjacent }
 }
 
 // Versão resumida para o bot: apenas horários livres, formatados HH:mm

@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { format } from 'date-fns'
 import { TZDate } from '@date-fns/tz'
 import type { Database } from '@/types/database'
-import { botSlotsLookaheadDays } from '@/lib/google/availability'
+import { botSlotsLookaheadDays } from '@/lib/scheduling/slot-window'
 import { addDaysToDate } from '@/lib/scheduling/recurrence'
 import { fromProdoctorDate, prodoctorRequest, toProdoctorDate } from '@/lib/prodoctor/client'
 import type { ProdoctorConnection } from '@/lib/prodoctor/connection'
@@ -97,7 +97,7 @@ async function writeCache(supabase: SupabaseAdmin, workspaceId: string, now: Dat
 }
 
 /**
- * { 'AAAA-MM-DD': ['HH:mm', ...] } a partir de amanhã (fuso SP), até `maxDays` dias com vaga,
+ * { 'AAAA-MM-DD': ['HH:mm', ...] } a partir de amanhã (fuso SP), até `maxDays` dias com vaga (ausente = sem limite),
  * sem passar de `openUntil` (null = sem limite) nem de botSlotsLookaheadDays(). Usa cache de 2 min.
  * Lança erros do cliente (quem chama registra o resultado).
  */
@@ -105,7 +105,7 @@ export async function getProdoctorFreeSlotsByDay(
   supabase: SupabaseAdmin,
   conn: ProdoctorConnection,
   now: Date,
-  opts: { maxDays: number; openUntil: string | null },
+  opts: { maxDays?: number; openUntil: string | null },
 ): Promise<Record<string, string[]>> {
   const today = format(new TZDate(now, TZ), 'yyyy-MM-dd')
   const from = addDaysToDate(today, 1)
@@ -122,7 +122,7 @@ export async function getProdoctorFreeSlotsByDay(
   const result: Record<string, string[]> = {}
   for (const day of Object.keys(cache.byDay).sort()) {
     if (day < from || day > to || cache.byDay[day].length === 0) continue
-    if (Object.keys(result).length >= opts.maxDays) break
+    if (Object.keys(result).length >= (opts.maxDays ?? Infinity)) break
     result[day] = cache.byDay[day]
   }
   return result
