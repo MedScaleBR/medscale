@@ -36,9 +36,8 @@ const MINIMAL: SOAPRecord = {
   alertas: ['exame_fisico não informado'],
 }
 
-/** O código faz prefill com "{" — o mock devolve o JSON já sem a primeira chave. */
 function claudeReturns(json: string) {
-  g.claudeCreate = vi.fn(async () => ({ content: [{ type: 'text', text: json.replace(/^\s*\{/, '') }] }))
+  g.claudeCreate = vi.fn(async () => ({ content: [{ type: 'text', text: json }] }))
 }
 
 function claudeReturnsRaw(text: string) {
@@ -148,6 +147,37 @@ describe('generateSOAP — chamada ao Claude', () => {
 
   it('deve remover o fence de markdown quando o Claude embrulha o JSON', async () => {
     claudeReturnsRaw('```json\n' + JSON.stringify(MINIMAL) + '\n```')
+    await expect(generateSOAP('Transcrição qualquer.', SOAP_CTX)).resolves.toEqual(MINIMAL)
+  })
+
+  it('usa o claude-sonnet-5-5, sem turno de assistente (prefill dá 400)', async () => {
+    claudeReturns(JSON.stringify(MINIMAL))
+    await generateSOAP('Consulta.', SOAP_CTX)
+
+    const call = (g.claudeCreate.mock.calls as unknown as Array<[{
+      model: string
+      max_tokens: number
+      output_config: { effort: string }
+      messages: Array<{ role: string }>
+    }]>)[0][0]
+    expect(call.model).toBe('claude-sonnet-5-5')
+    expect(call.messages.some((m) => m.role === 'assistant')).toBe(false)
+    expect(call.output_config).toEqual({ effort: 'medium' })
+    expect(call.max_tokens).toBe(16000)
+  })
+
+  it('lê o bloco de texto quando um bloco thinking vem antes', async () => {
+    g.claudeCreate = vi.fn(async () => ({
+      content: [
+        { type: 'thinking', thinking: 'vou montar o prontuário', signature: 'sig' },
+        { type: 'text', text: JSON.stringify(MINIMAL) },
+      ],
+    }))
+    await expect(generateSOAP('Transcrição qualquer.', SOAP_CTX)).resolves.toEqual(MINIMAL)
+  })
+
+  it('aceita JSON precedido de uma frase curta', async () => {
+    claudeReturnsRaw('Aqui está o prontuário:\n\n' + JSON.stringify(MINIMAL) + '\n\nQualquer ajuste, avise.')
     await expect(generateSOAP('Transcrição qualquer.', SOAP_CTX)).resolves.toEqual(MINIMAL)
   })
 

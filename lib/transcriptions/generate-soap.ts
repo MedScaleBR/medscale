@@ -7,7 +7,7 @@ import { recordClaudeCost, type CostContext } from '@/lib/costs/record'
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
-const MODEL = 'claude-sonnet-4-5'
+const MODEL = 'claude-sonnet-5-5'
 
 const SYSTEM_PROMPT = `Você é um assistente médico especializado em documentação clínica brasileira.
 Receberá a transcrição de uma consulta médica e deve produzir um prontuário estruturado no formato SOAP.
@@ -92,20 +92,19 @@ export async function generateSOAP(
 ): Promise<SOAPRecord> {
   const message = await anthropic.messages.create({
     model: MODEL,
-    max_tokens: 2048,
+    // O raciocínio interno do modelo conta dentro de max_tokens; o prontuário
+    // completo é longo, então a folga é grande.
+    max_tokens: 16000,
+    output_config: { effort: 'medium' },
     system: SYSTEM_PROMPT,
     messages: [
       {
         role: 'user',
         content: `Transcrição da consulta:\n\n<transcricao_consulta>\n${transcriptText}\n</transcricao_consulta>`,
       },
-      // Prefill do turno do assistente com "{" — força o Claude a continuar
-      // direto o JSON em vez de abrir com um fence de markdown antes dele.
-      // ATENÇÃO: funciona no modelo atual, mas modelos mais novos (ex.:
-      // claude-sonnet-5-5, usado pela Clara) recusam prefill com 400 ("does
-      // not support assistant message prefill"). Ao trocar MODEL, remova este
-      // turno e peça o JSON no prompt + parse tolerante a fence/texto extra.
-      { role: 'assistant', content: '{' },
+      // Sem prefill de turno do assistente: o claude-sonnet-5-5 o recusa com
+      // 400. O JSON puro é pedido no system prompt e o parse abaixo tolera
+      // fence de markdown e texto em volta.
     ],
   })
 
@@ -120,16 +119,19 @@ export async function generateSOAP(
     relatedId: costCtx.transcriptionId,
   })
 
-  const completion = message.content[0].type === 'text' ? message.content[0].text : ''
+  // Pode haver um bloco `thinking` antes do texto — não dá para ler content[0].
+  const textBlock = message.content.find((b) => b.type === 'text')
+  const completion = textBlock?.type === 'text' ? textBlock.text : ''
 
-  // O prefill abre o turno do assistente com "{", então normalmente a resposta
-  // continua o JSON a partir dali. Limpar o fence ANTES de repor a chave é o
-  // que faz o stripMarkdownFence valer de alguma coisa: montando `{${completion}}`
-  // primeiro, a string nunca começava com ``` e o fence jamais casava.
-  // Repor a "{" só quando ela realmente falta também cobre o caso em que o
-  // modelo ignora o prefill e repete a chave de abertura.
-  const stripped = stripMarkdownFence(completion)
-  const raw = stripped.startsWith('{') ? stripped : `{${stripped}`
+  // Tira o fence de markdown; se ainda não começa com "{" (frase antes do
+  // JSON), pega do primeiro "{" ao último "}". Sem chave nenhuma, segue como
+  // está e o JSON.parse falha com erro descritivo.
+  let raw = stripMarkdownFence(completion)
+  if (!raw.startsWith('{')) {
+    const start = raw.indexOf('{')
+    const end = raw.lastIndexOf('}')
+    if (start !== -1 && end > start) raw = raw.slice(start, end + 1)
+  }
 
   let parsed: unknown
   try {
