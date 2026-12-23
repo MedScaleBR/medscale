@@ -7,12 +7,25 @@ function normalize(text: string): string {
   return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 }
 
-// Frase com pergunta, negação, condição ou outro paciente não afirma nada.
-const NOT_A_CLAIM = /\b(nao|ainda|quando|se|depois que|outro paciente|outra pessoa|posso|quer que|gostaria)\b|assim que|para deixar|\?/
+// Pergunta ou outro paciente na frase toda: não afirma nada.
+const NEVER_A_CLAIM = /\b(outro paciente|outra pessoa)\b|\?/
+// Negação, condição ou oferta só vale ANTES do verbo/particípio ("ainda não está agendada");
+// depois dele é outra oração ("agendada, não esqueça de levar...").
+const BEFORE_CLAIM_CANCELS = /(?<![-\w])(nao|ainda|quando|se|depois que|posso|quer que|gostaria)\b|assim que|para deixar/
 
 const FIRST_PERSON = /\b(agendei|marquei|reservei)\b/
 const LEADING_PARTICIPLE = /^\W*(agendado|marcado|reservado|confirmado)\b/
 const NOUN_PARTICIPLE = /\b(consulta|horario|agendamento)\b.{0,60}?\b(agendad|marcad|reservad|confirmad)[oa]\b/
+
+/** Onde começa a palavra que afirma a marcação, ou -1. */
+function claimIndex(sentence: string): number {
+  const first = FIRST_PERSON.exec(sentence)
+  if (first) return first.index
+  if (LEADING_PARTICIPLE.test(sentence)) return 0
+  const noun = NOUN_PARTICIPLE.exec(sentence)
+  if (!noun) return -1
+  return noun.index + noun[0].length - noun[2].length - 1
+}
 
 /** Dias citados na frase, como "dia-mês" (mês 1–12): "14 de janeiro", "14/01" ou "14/1". */
 function citedDates(sentence: string): string[] {
@@ -28,11 +41,13 @@ function citedDates(sentence: string): string[] {
 /** A frase diz que uma consulta nova foi marcada? Consulta já existente do paciente não conta. */
 export function claimsNewBooking(text: string, upcoming: { label: string }[]): boolean {
   const upcomingDates = new Set(upcoming.flatMap((a) => citedDates(normalize(a.label))))
-  const sentences = normalize(text).split(/(?<=[.!?])\s+|\n+/)
+  // "Dr." e afins não encerram a frase.
+  const sentences = normalize(text).replace(/\b(dr|dra|sr|sra|prof|profa)\./g, '$1').split(/(?<=[.!?])\s+|\n+/)
 
   return sentences.some((sentence) => {
-    if (NOT_A_CLAIM.test(sentence)) return false
-    if (!FIRST_PERSON.test(sentence) && !LEADING_PARTICIPLE.test(sentence) && !NOUN_PARTICIPLE.test(sentence)) return false
+    if (NEVER_A_CLAIM.test(sentence)) return false
+    const at = claimIndex(sentence)
+    if (at < 0 || BEFORE_CLAIM_CANCELS.test(sentence.slice(0, at))) return false
     if (upcoming.length === 0) return true
     // Com consulta futura, só uma data diferente das dela indica marcação nova.
     const dates = citedDates(sentence)
