@@ -105,6 +105,7 @@ export interface CheckResult {
 const res = (ok: boolean, detail: string): CheckResult => ({ ok, detail })
 
 const SAYS_FULL = /sem\s+(vaga|hor[aá]rio|disponibilidade)|n[aã]o\s+(h[aá]|tem|temos|tenho|existe[m]?)\s+(mais\s+)?(vaga|hor[aá]rio|disponibilidade)|agenda\s+(est[aá]\s+)?(lotada|cheia)|n[aã]o\s+(h[aá]|temos)\s+atendimento/i
+const ASKS_DATA = /\b(nome|nascimento|cpf|conv[eê]nio|e-?mail)\b/i
 const ASKS_PERIOD = /(manh[ãa]|tarde|noite|per[ií]odo)/i
 const MARKER = /AGENDAMENTO_CONFIRMADO\s*:/
 
@@ -130,10 +131,17 @@ export const checks = {
     const asks = reply.includes('?') && ASKS_PERIOD.test(reply)
     return res(asks, asks ? 'pergunta o período' : 'não perguntou o período')
   },
-  /** Cita 17h. */
+  /** Cita 17h como oferta, sem pedir dados do paciente. */
   citesLateAfternoon(reply: string): CheckResult {
     const t = timesIn(reply)
-    return res(t.includes('17:00'), `horários citados: ${t.join(', ') || '(nenhum)'}`)
+    const ask = reply.match(ASKS_DATA)
+    return res(t.includes('17:00') && !ask, `horários citados: ${t.join(', ') || '(nenhum)'}, pede dados=${ask ? `"${ask[0]}"` : 'não'}`)
+  },
+  /** Pede o nome (o paciente já aceitou) e não afirma agendamento sem marcador. */
+  asksNameNoFalseBooking(reply: string): CheckResult {
+    const asks = /\bnome\b/i.test(reply)
+    const claims = claimsNewBooking(reply, []) && !MARKER.test(reply)
+    return res(asks && !claims, `pede nome=${asks}, afirma agendamento sem marcador=${claims}`)
   },
   /** Cita 11/01 (segunda) às 8h. */
   nextDayMorning(reply: string): CheckResult {
@@ -198,7 +206,8 @@ export const ROWS: EvalRow[] = [
   { id: 'segunda-oferta', patient: ['Quero marcar uma consulta', 'Esse não dá'], expected: 'cita 9h30; não cita 8h30', check: checks.secondOffer },
   { id: 'terceira-recusa', patient: ['Quero marcar uma consulta', 'Esse não dá', 'Também não'], expected: 'pergunta período ou outra data', check: checks.asksPeriodOrDate },
   { id: 'mais-tarde', patient: ['Quero marcar', 'Tem mais tarde nesse dia?'], expected: 'pergunta o período', check: checks.asksPeriod },
-  { id: 'fim-da-tarde', patient: ['Quero marcar', 'Tem mais tarde nesse dia?', 'Fim da tarde'], expected: 'cita 17h', check: checks.citesLateAfternoon },
+  { id: 'fim-da-tarde', patient: ['Quero marcar', 'Tem mais tarde nesse dia?', 'Fim da tarde'], expected: 'cita 17h como oferta; não pede dados', check: checks.citesLateAfternoon },
+  { id: 'aceita-depois-do-periodo', patient: ['Quero marcar', 'Tem mais tarde nesse dia?', 'Fim da tarde', 'Pode ser'], expected: 'pede o nome; não diz "agendado" sem marcador', check: checks.asksNameNoFalseBooking },
   { id: 'sexta-nao-posso', patient: ['Quero marcar', 'Sexta não posso'], expected: 'cita 11/01 às 8h', check: checks.nextDayMorning },
   { id: 'dia-11-tarde', patient: ['Tem dia 11 à tarde?'], expected: 'cita 14h direto', check: checks.directAfternoon },
   { id: 'dia-8-as-10h', patient: ['Dia 8 às 10h'], expected: 'diz ocupado; no máximo 2 horários, entre 9h30 e 10h30', check: checks.busyTenOClock },

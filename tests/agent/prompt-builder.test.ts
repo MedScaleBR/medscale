@@ -526,6 +526,12 @@ describe('buildSystemPromptParts — rotina de oferta de horários', () => {
     expect(stable).toContain('Depois que o paciente aceitar o horário, confirme:')
   })
 
+  it('escolher período, turno ou dia não é aceitar o horário', () => {
+    const { stable } = parts()
+    expect(stable).toContain('Escolher período, turno ou dia não é aceitar um horário')
+    expect(stable).toContain('ofereça o horário em forma de pergunta e espere o sim')
+  })
+
   it('só unidades externas: sem a rotina', () => {
     const { stable } = parts({ units: [EXTERNAL] })
     expect(stable).not.toContain('## Como oferecer horários')

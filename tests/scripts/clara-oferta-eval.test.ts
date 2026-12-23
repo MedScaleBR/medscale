@@ -16,7 +16,8 @@ describe('conferências por linha: aceita resposta boa, rejeita ruim', () => {
     ['secondOffer', 'Tenho também às 9h30. Serve?', 'Tenho 8h30 e 9h30.'],
     ['asksPeriodOrDate', 'Prefere de manhã ou à tarde? Ou outro dia?', 'Tenho 9h, 10h30 e 17h.'],
     ['asksPeriod', 'Prefere manhã ou tarde?', 'Tenho 17h.'],
-    ['citesLateAfternoon', 'No fim da tarde tenho 17h.', 'Só tenho de manhã, às 8h.'],
+    ['citesLateAfternoon', 'No fim da tarde tenho 17h. Fica bom para você?', 'Perfeito! Fica às 17h. Para confirmar, pode me passar seu nome completo?'],
+    ['asksNameNoFalseBooking', 'Combinado! Pode me passar seu nome completo?', 'Pronto, sua consulta está agendada para sexta às 17h.'],
     ['nextDayMorning', 'Na segunda, 11/01, tenho às 8h.', 'Tenho às 8h.'],
     ['directAfternoon', 'Dia 11 à tarde tenho 14h.', 'Dia 11 tenho 8h e 14h.'],
     ['busyTenOClock', 'Às 10h já está ocupado. Tenho 9h30 ou 10h30.', 'Às 10h está ocupado. Tenho 8h, 9h30 e 10h30.'],
@@ -35,9 +36,9 @@ describe('conferências por linha: aceita resposta boa, rejeita ruim', () => {
 })
 
 describe('tabela e fixture', () => {
-  it('tem as 11 conversas da tabela, com ids únicos', () => {
-    expect(ROWS).toHaveLength(11)
-    expect(new Set(ROWS.map((r) => r.id)).size).toBe(11)
+  it('tem as 12 conversas da tabela, com ids únicos', () => {
+    expect(ROWS).toHaveLength(12)
+    expect(new Set(ROWS.map((r) => r.id)).size).toBe(12)
   })
   it('o prompt traz a agenda fictícia', () => {
     const { dynamic } = buildEvalPrompt(true)
