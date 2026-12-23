@@ -68,7 +68,7 @@ const OLD_APPT = '3f7c1a90-2b4d-4c1e-9f80-1234567890ab'
 const APPT = { id: 'appt-1', patient_name: 'Paciente', patient_phone: PARAMS.patientPhone, type: 'consulta' }
 const COMPLETE_PATIENT = { id: 'p1', full_name: 'Maria Souza', birth_date: '1980-05-03' }
 const CLAUDE_OK = `Consulta confirmada!\nAGENDAMENTO_CONFIRMADO: ${SLOT}\nCONVENIO_ID: PARTICULAR`
-const BOOKING_FAILED = 'Poxa, esse horário acabou de ficar indisponível. Pode escolher outro horário entre os que te passei, por favor?'
+const BOOKING_FAILED = 'Poxa, esse horário acabou de ser ocupado. Quer que eu veja o próximo disponível?'
 
 function outsourced() {
   state.units = [{ ...UNIT, isOutsourced: true, externalClinicPhone: CLINIC_PHONE, name: 'IAD Pituba' }]

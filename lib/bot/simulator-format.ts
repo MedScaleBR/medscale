@@ -94,6 +94,8 @@ export function describeEffect(effect: AgentEffect): string {
           return 'Bloqueado: horário confirmado sem unidade (a Clara pergunta a unidade)'
         case 'discount_not_configured':
           return 'Bloqueado: a resposta prometia um desconto que não está configurado. A mensagem foi descartada'
+        case 'booking_not_registered':
+          return 'Bloqueado: a Clara disse que agendou sem registrar. A mensagem foi trocada por um pedido de confirmação'
       }
       return 'Bloqueado'
     case 'ignored_marker': {

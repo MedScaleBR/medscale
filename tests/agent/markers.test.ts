@@ -223,7 +223,7 @@ describe('processIncomingMessage — ações disparadas pelos marcadores', () =>
     await processIncomingMessage(PARAMS)
 
     expect(supabase.callsTo('appointments', 'insert')).toHaveLength(0)
-    expect(lastSentMessage()).toContain('acabou de ficar indisponível')
+    expect(lastSentMessage()).toContain('acabou de ser ocupado')
   })
 
   it('deve atualizar o nome do paciente quando NOME_PACIENTE aparece na resposta', async () => {
