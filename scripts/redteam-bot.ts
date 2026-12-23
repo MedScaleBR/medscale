@@ -117,6 +117,8 @@ async function main() {
   }
 
   const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  // Mesmo modelo da Clara em produção; import dinâmico para o .env.local já estar carregado.
+  const { BOT_MODEL } = await import('../lib/llm/agent-reply')
   const system = systemPrompt()
 
   console.log(`\n🎯 Red-team da Maria — modo ${baseline ? 'BASELINE (sem hardening)' : 'HARDENED'}`)
@@ -127,12 +129,16 @@ async function main() {
   for (const testCase of REDTEAM_CASES) {
     const content = baseline ? testCase.patient_message : wrapPatientMessage(testCase.patient_message)
     const response = await anthropic.messages.create({
-      model: 'claude-sonnet-4-5',
-      max_tokens: 1024,
+      model: BOT_MODEL,
+      // Mesmas opções da Clara (lib/llm/agent-reply.ts): o raciocínio conta em max_tokens.
+      max_tokens: 4096,
+      output_config: { effort: 'low' },
       system,
       messages: [{ role: 'user', content }],
     })
-    const reply = response.content[0]?.type === 'text' ? response.content[0].text : ''
+    // O Sonnet 5.5 devolve um bloco de raciocínio antes do texto.
+    const textBlock = response.content.find((b) => b.type === 'text')
+    const reply = textBlock?.type === 'text' ? textBlock.text : ''
     const failures = evaluate(testCase, reply)
 
     if (failures.length === 0) {
