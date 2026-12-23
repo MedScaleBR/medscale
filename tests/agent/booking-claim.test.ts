@@ -38,13 +38,21 @@ describe('claimsNewBooking', () => {
     'Agendamento feito para sexta às 8h.',
     'Remarquei sua consulta para sexta às 8h.',
     'Sua consulta foi remarcada para sexta às 8h.',
-    'Agendado para sexta às 8h, posso ajudar em mais algo?',
+    'Agendado para sexta às 8h, posso ajudar em mais algo.',
   ])('acusa outras formas de confirmação: %s', (t) => expect(claimsNewBooking(t, [])).toBe(true))
 
   it.each([
     'O agendamento ainda não foi feito.',
     'Não deixei agendado, preciso do seu nome.',
     'Será que fica agendado para sexta às 8h?',
+    'Agendado para sexta às 8h, posso ajudar em mais algo?',
+    'Fica agendado para sexta, às 8h?',
+    'Confirma que fica agendado para sexta, dia 8, às 8h?',
+    'Então fica agendado para sexta, às 8h, certo?',
+    'Consulta marcada para sexta, às 8h, pode ser?',
+    'Posso confirmar? Fica agendado para sexta, às 8h, com a Dra. Ana?',
+    'Fica marcado sexta, 8 de janeiro, às 8h? Posso confirmar?',
+    'Ficou agendado para você sexta, às 8h, ou prefere outro horário?',
   ])('não acusa: %s', (t) => expect(claimsNewBooking(t, [])).toBe(false))
 
   it('consulta existente', () => {
