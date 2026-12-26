@@ -63,6 +63,26 @@ describe('getProdoctorFreeSlotsByDay', () => {
     expect(body.periodo.dataFinal).toBe('10/12/2026')
   })
 
+  it('com attendance, só fica o que está nos dois, e o corte de dias vem depois', async () => {
+    livres([
+      item('10/12/2026', '14:00'), // dia que a MedScale não atende
+      item('14/12/2026', '14:20'), item('14/12/2026', '14:40'), item('14/12/2026', '17:00'),
+      item('18/12/2026', '08:20'),
+    ])
+    const r = await getProdoctorFreeSlotsByDay(asAdmin(createSupabaseMock()), conn, NOW, {
+      maxDays: 2,
+      openUntil: null,
+      attendance: { '2026-12-11': ['08:20'], '2026-12-14': ['14:00', '14:40', '15:20'], '2026-12-18': ['08:20', '09:00'] },
+    })
+    expect(r).toEqual({ '2026-12-14': ['14:40'], '2026-12-18': ['08:20'] })
+  })
+
+  it('attendance vazio (sem expediente cadastrado) não oferece nada', async () => {
+    livres([item('09/12/2026', '09:00')])
+    const r = await getProdoctorFreeSlotsByDay(asAdmin(createSupabaseMock()), conn, NOW, { maxDays: 5, openUntil: null, attendance: {} })
+    expect(r).toEqual({})
+  })
+
   it('ignora horários de outro local ou médico', async () => {
     livres([
       item('09/12/2026', '09:00', { localProDoctor: { codigo: 99 } }),

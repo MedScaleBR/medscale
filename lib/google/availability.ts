@@ -323,6 +323,57 @@ export async function getFreeSlotsByDayForBot(
   return byDay
 }
 
+/**
+ * Horários de atendimento cadastrados na MedScale no período (regras, datas
+ * avulsas e bloqueios), sem olhar consultas nem Google: na unidade ProDoctor,
+ * quem sabe o que está ocupado é o ProDoctor. Lança se não conseguir ler — sem
+ * o cadastro não dá para dizer que o horário é de atendimento.
+ */
+async function attendanceSlots(workspaceId: string, from: string, to: string): Promise<Record<string, string[]>> {
+  const supabase = createAdminClient()
+  const { data: ruleRows, error: rulesError } = await supabase
+    .from('availability_rules')
+    .select(`day_of_week, ${RULE_COLUMNS}, ${RECURRENCE_COLUMNS}`)
+    .eq('workspace_id', workspaceId)
+    .eq('is_active', true)
+  if (rulesError) throw new Error('Expediente da unidade ilegível')
+  const { data: exceptionRows, error: exceptionsError } = await supabase
+    .from('availability_exceptions')
+    .select('date, type, start_time, end_time')
+    .eq('workspace_id', workspaceId)
+    .gte('date', from)
+    .lte('date', to)
+  if (exceptionsError) throw new Error('Exceções do expediente ilegíveis')
+
+  const rules = (ruleRows ?? []) as unknown as RuleRow[]
+  const exceptions = (exceptionRows ?? []) as ExceptionRow[]
+  const byDay: Record<string, string[]> = {}
+  for (let date = from; date <= to; date = addDaysToDate(date, 1)) {
+    const slots = buildDaySlots(
+      date,
+      rules.filter((r) => ruleAppliesOn(r as RecurrenceRule, date)),
+      exceptions.filter((e) => e.date === date),
+      []
+    )
+    const times = slots.filter((s) => s.available).map((s) => format(s.start, 'HH:mm'))
+    if (times.length > 0) byDay[date] = times
+  }
+  return byDay
+}
+
+/** Horários de atendimento da unidade de amanhã até onde a Clara procura. Lança se não conseguir ler. */
+export async function getAttendanceSlotsByDay(workspaceId: string, now: Date): Promise<Record<string, string[]>> {
+  const today = format(new TZDate(now, TZ), 'yyyy-MM-dd')
+  return attendanceSlots(workspaceId, addDaysToDate(today, 1), addDaysToDate(today, botSlotsLookaheadDays()))
+}
+
+/** O instante é um horário de atendimento cadastrado na unidade? Lança se não conseguir ler. */
+export async function isAttendanceSlot(workspaceId: string, start: Date): Promise<boolean> {
+  const local = new TZDate(start, TZ)
+  const day = format(local, 'yyyy-MM-dd')
+  return ((await attendanceSlots(workspaceId, day, day))[day] ?? []).includes(format(local, 'HH:mm'))
+}
+
 // Versão resumida para o bot: apenas horários livres, formatados HH:mm
 export async function getFreeSlotsForBot(workspaceId: string, date: Date): Promise<string[]> {
   const slots = await getAvailableSlots(workspaceId, date)

@@ -432,7 +432,7 @@ describe('buildDynamicSystemPrompt — unidade ProDoctor', () => {
   })
 
   it('agenda ilegível não vira "sem horários" nem lista de espera', () => {
-    const unit = { ...UNIT, prodoctorEnabled: true, prodoctorUnavailable: true, bookingOpenUntil: '2027-01-31' }
+    const unit = { ...UNIT, prodoctorUnavailable: true, bookingOpenUntil: '2027-01-31' }
     const prompt = build({}, { units: [unit], freeSlotsByUnit: {}, waitlistEnabled: true })
     expect(prompt).toContain('Não foi possível ler os horários desta unidade agora')
     expect(prompt).not.toContain('Sem horários disponíveis nos próximos dias.')
@@ -441,7 +441,7 @@ describe('buildDynamicSystemPrompt — unidade ProDoctor', () => {
 
   it('com várias unidades, só a ilegível muda', () => {
     const prompt = build({}, {
-      units: [{ ...UNIT, prodoctorEnabled: true, prodoctorUnavailable: true }, { ...UNIT, id: 'w2', name: 'Sul' }],
+      units: [{ ...UNIT, prodoctorUnavailable: true }, { ...UNIT, id: 'w2', name: 'Sul' }],
       freeSlotsByUnit: {},
     })
     expect(prompt.split('Não foi possível ler os horários desta unidade agora')).toHaveLength(2)
@@ -456,34 +456,19 @@ describe('buildDynamicSystemPrompt — unidade ProDoctor', () => {
 })
 
 describe('buildDynamicSystemPrompt — dias de atendimento em unidade ProDoctor', () => {
-  // Segundas e quartas no expediente da MedScale; o ProDoctor é a agenda oficial.
-  const COM_DIAS: Unit = {
-    ...UNIT,
-    workingDays: [1, 3],
-    scheduleRules: [
-      { day_of_week: 1, start_time: '08:00', end_time: '12:00', interval_weeks: 2, anchor_date: '2026-12-07' },
-    ] as Unit['scheduleRules'],
-    blockedDates: ['2099-01-05'],
-  }
-
-  it('unidade ProDoctor não recebe "Dias de atendimento" nem as regras dos dias', () => {
-    const prompt = build({}, { units: [{ ...COM_DIAS, prodoctorEnabled: true }] })
-    expect(prompt).not.toContain('Dias de atendimento')
-    expect(prompt).not.toContain('Atendimento nesta unidade:')
-    expect(prompt).not.toContain('dia bloqueado')
-  })
-
-  it('unidade comum com expediente continua com "Dias de atendimento"', () => {
-    const prompt = build({}, { units: [COM_DIAS] })
-    expect(prompt).toContain('Dias de atendimento')
-  })
-
-  it('com outra unidade comum, as regras só citam a comum', () => {
+  it('mostra os dias, a repetição e os bloqueios do expediente, como nas outras unidades', () => {
     const prompt = build({}, {
-      units: [{ ...COM_DIAS, prodoctorEnabled: true }, { ...COM_DIAS, id: 'w2', name: 'Sul' }],
+      units: [{
+        ...UNIT,
+        workingDays: [1],
+        scheduleRules: [
+          { day_of_week: 1, start_time: '08:00', end_time: '12:00', interval_weeks: 2, anchor_date: '2026-12-07' },
+        ] as Unit['scheduleRules'],
+        blockedDates: ['2099-01-05'],
+      }],
     })
-    const linhaPd = prompt.slice(prompt.indexOf('• Clínica Teste (id: w1)'), prompt.indexOf('• Sul (id: w2)'))
-    expect(linhaPd).not.toContain('Dias de atendimento')
     expect(prompt).toContain('## Dias de atendimento — IMPORTANTE')
+    expect(prompt).toContain('Atendimento nesta unidade:')
+    expect(prompt).toContain('dia bloqueado')
   })
 })

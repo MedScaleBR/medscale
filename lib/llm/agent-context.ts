@@ -2,7 +2,7 @@ import { format } from 'date-fns'
 import { TZDate } from '@date-fns/tz'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { getAccountUnits, type BotConfig, type UnitContext } from '@/lib/bot/config'
-import { getFreeSlotsByDayForBot } from '@/lib/google/availability'
+import { getAttendanceSlotsByDay, getFreeSlotsByDayForBot } from '@/lib/google/availability'
 import { detectInjectionAttempt, type InjectionSignal } from '@/lib/bot/security'
 import type { IntakeField } from '@/lib/bot/unit-settings'
 import { loadProdoctorConnection, recordProdoctorResult } from '@/lib/prodoctor/connection'
@@ -136,7 +136,8 @@ export async function collectFreeSlots(
   return getFreeSlotsByDayForBot(unitId, now, { maxDays, openUntil }).catch(() => ({}))
 }
 
-// Slots livres de uma unidade ProDoctor (leitura, com o cache do ProDoctor).
+// Slots livres de uma unidade ProDoctor (leitura, com o cache do ProDoctor):
+// só os que também são horário de atendimento cadastrado na MedScale.
 // Conexão ilegível/desligada (ou erro ao lê-la) ou falha na API: sem horários
 // e `unavailable`, sem derrubar o contexto; a falha da API fica registrada na
 // conexão para a tela de configurações.
@@ -147,10 +148,15 @@ async function collectProdoctorSlots(
 ): Promise<{ slots: Record<string, string[]>; unavailable: boolean }> {
   const conn = await loadProdoctorConnection(supabase, unit.id).catch(() => null)
   if (!conn) return { slots: {}, unavailable: true }
+  // Sem ler o expediente não dá para conferir: não oferece nada. Não é falha do
+  // ProDoctor, então não fica registrada na conexão.
+  const attendance = await getAttendanceSlotsByDay(unit.id, now).catch(() => null)
+  if (!attendance) return { slots: {}, unavailable: true }
   try {
     const slots = await getProdoctorFreeSlotsByDay(supabase, conn, now, {
       maxDays: 4,
       openUntil: unit.bookingOpenUntil ?? null,
+      attendance,
     })
     return { slots, unavailable: false }
   } catch (err) {

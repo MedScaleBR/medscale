@@ -2,7 +2,7 @@ import { createAdminClient } from '@/lib/supabase/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { sendWhatsAppMessage } from '@/lib/whatsapp/send'
 import { decryptToken } from '@/lib/crypto'
-import { isSlotAvailable } from '@/lib/google/availability'
+import { isAttendanceSlot, isSlotAvailable } from '@/lib/google/availability'
 import { calendarTypeText, resolveBotAppointmentType } from '@/lib/appointment-type'
 import { isGoogleConnected } from '@/lib/google/auth'
 import { cancelEvent, createEvent, deleteEvent } from '@/lib/google/calendar'
@@ -1139,6 +1139,12 @@ async function bookOnProdoctorUnit(
 
   const conn = await loadProdoctorConnection(supabase, unitId).catch(() => null)
   if (!conn) return fail('Conexão com o ProDoctor indisponível (desligada, incompleta ou ilegível).')
+
+  // Dupla verificação: o horário precisa ser de atendimento na MedScale. Se está
+  // livre no ProDoctor, quem confere é o bookOnProdoctor.
+  const attends = await isAttendanceSlot(unitId, new Date(effect.start)).catch(() => null)
+  if (attends === null) return fail('Não foi possível conferir o expediente da unidade antes de marcar.')
+  if (!attends) return { kind: 'slot_taken' }
 
   // Convênio do ProDoctor: o mapeado para o convênio escolhido; particular usa o
   // convênio "particular" da conexão. Sem correspondência não marca (nunca chuta).
