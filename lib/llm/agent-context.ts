@@ -8,6 +8,7 @@ import type { IntakeField } from '@/lib/bot/unit-settings'
 import { loadProdoctorConnection, recordProdoctorResult } from '@/lib/prodoctor/connection'
 import { getProdoctorFreeSlotsByDay } from '@/lib/prodoctor/slots'
 import { buildCoverageByUnit, mergeCoverages, type UnitCoverage } from '@/lib/bot/unit-insurance'
+import { loadModalities } from '@/lib/appointment-modality'
 import type { Database, PatientSex } from '@/types/database'
 import { PENDING_EXTERNAL_STATUS } from '@/types/database'
 
@@ -91,6 +92,13 @@ export interface AccountUnits {
   units: UnitContext[]
   accountName: string
   waitlistEnabled: boolean
+}
+
+/** Dados que alguma unidade coleta. Teleconsulta precisa do e-mail (o link vai para ele). */
+export function collectedFields(units: UnitContext[]): Set<IntakeField> {
+  const fields = new Set(units.flatMap((u) => u.botSettings?.intakeFields ?? []))
+  if (units.some((u) => u.teleconsultaEnabled)) fields.add('email')
+  return fields
 }
 
 export function isExternalUnit(ctx: Pick<AgentContext, 'unitById'>, unitId: string | null | undefined): boolean {
@@ -205,7 +213,7 @@ export async function buildAgentContext(input: BuildAgentContextInput): Promise<
   const units = account.units
   const unitById = new Map(units.map((u) => [u.id, u]))
   const multiUnit = units.length > 1
-  const collectedFieldsAnywhere = new Set(units.flatMap((u) => u.botSettings?.intakeFields ?? []))
+  const collectedFieldsAnywhere = collectedFields(units)
   const base = { unitById }
 
   const currentUnitId =
@@ -245,6 +253,11 @@ export async function buildAgentContext(input: BuildAgentContextInput): Promise<
         .limit(5)
     : { data: null, error: null }
 
+  // Modalidade das consultas, só quando alguma unidade atende teleconsulta.
+  const modalities = units.some((u) => u.teleconsultaEnabled)
+    ? await loadModalities(supabase, (upcomingRows ?? []).map((r) => r.id))
+    : new Map<string, string>()
+
   const upcomingAppointments = (upcomingRows ?? []).map((row) => {
     const zoned = new TZDate(new Date(row.scheduled_at), 'America/Sao_Paulo')
     const dateLabel = zoned.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
@@ -255,7 +268,7 @@ export async function buildAgentContext(input: BuildAgentContextInput): Promise<
     }
     return {
       id: row.id,
-      label: `${dateLabel} às ${timeLabel}${multiUnit && unitName ? ` — ${unitName}` : ''} — status: ${row.status === 'confirmado' ? 'confirmada' : 'agendada'}`,
+      label: `${dateLabel} às ${timeLabel}${multiUnit && unitName ? ` — ${unitName}` : ''} — status: ${row.status === 'confirmado' ? 'confirmada' : 'agendada'}${modalities.has(row.id) ? ` — ${modalities.get(row.id)}` : ''}`,
     }
   })
 

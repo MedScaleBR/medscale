@@ -290,3 +290,91 @@ describe('bookOnProdoctor: origem no complemento', () => {
     expect(complementos).toEqual(['Agendado pelo painel (MedScale)', 'Agendado pela Clara (MedScale) — dor de cabeça'])
   })
 })
+
+describe('bookOnProdoctor: teleconsulta', () => {
+  const tele = { ...baseInput, modalidade: 'teleconsulta' as const }
+
+  it('presencial envia o mesmo corpo de sempre', async () => {
+    const spy = api({
+      '/Agenda/Livres': livre,
+      '/Agenda/Detalhar': ok({ agendamento: null }),
+      '/Agenda/Inserir': ok({ agendamento: { ...SLOT, paciente: { codigo: 55 } } }),
+    })
+    const r = await bookOnProdoctor(asAdmin(linked()), conn, { ...baseInput, modalidade: 'presencial' })
+    await bookOnProdoctor(asAdmin(linked()), conn, baseInput)
+    expect(r).toEqual({ ok: true, pacienteCodigo: 55 })
+    const [presencial, semModalidade] = calls(spy, '/Agenda/Inserir').map(bodyOf)
+    expect(presencial).toEqual(semModalidade)
+    expect(presencial.agendamento.tipoAgendamento).toEqual({ consulta: true })
+  })
+
+  it('com e-mail marca como teleconsulta e deixa o ProDoctor enviar a mensagem', async () => {
+    const spy = api({
+      '/Agenda/Livres': livre,
+      '/Agenda/Detalhar': ok({ agendamento: null }),
+      '/Agenda/Inserir': ok({ agendamento: { ...SLOT, paciente: { codigo: 55 }, teleconsulta: { id: 'abc' } } }),
+    })
+    const r = await bookOnProdoctor(asAdmin(linked()), conn, tele)
+    expect(r).toEqual({ ok: true, pacienteCodigo: 55, teleconsultaConfirmada: true })
+    const { agendamento } = bodyOf(calls(spy, '/Agenda/Inserir')[0])
+    expect(agendamento.tipoAgendamento).toEqual({ consulta: true, teleconsulta: true })
+    expect(agendamento.email).toBe('j@x.com')
+    expect(agendamento.naoEnviarMsgConfirmacao).toBe(false)
+  })
+
+  it('retorno por teleconsulta mantém o retorno', async () => {
+    const spy = api({
+      '/Agenda/Livres': livre,
+      '/Agenda/Detalhar': ok({ agendamento: null }),
+      '/Agenda/Inserir': ok({ agendamento: { paciente: { codigo: 55 }, teleconsulta: { id: 'abc' } } }),
+    })
+    await bookOnProdoctor(asAdmin(linked()), conn, { ...tele, tipo: 'retorno' })
+    expect(bodyOf(calls(spy, '/Agenda/Inserir')[0]).agendamento.tipoAgendamento).toEqual({ retorno: true, teleconsulta: true })
+  })
+
+  it('sem e-mail não chama o ProDoctor e vai para a equipe', async () => {
+    const m = linked()
+    const spy = api({})
+    const r = await bookOnProdoctor(asAdmin(m), conn, { ...tele, patient: { ...patient, email: null } })
+    expect(r).toEqual({ ok: false, reason: 'needs_team', detail: 'Teleconsulta sem o e-mail do paciente.' })
+    expect(spy).not.toHaveBeenCalled()
+    // Nenhuma chamada foi feita: o estado da conexão não muda.
+    expect(m.callsTo('prodoctor_connections', 'update')).toHaveLength(0)
+  })
+
+  /** Detalhar antes de marcar (livre) e depois (o que o ProDoctor guardou). */
+  function detalharDepois(depois: () => Response) {
+    let n = 0
+    return () => (++n === 1 ? new Response(JSON.stringify({ payload: { agendamento: null } })) : depois())
+  }
+
+  it('resposta sem o id da teleconsulta: confere no Detalhar', async () => {
+    api({
+      '/Agenda/Livres': livre,
+      '/Agenda/Detalhar': detalharDepois(() => new Response(JSON.stringify({ payload: { agendamento: { paciente: { codigo: 55 }, tipoAgendamento: { teleconsulta: true } } } }))),
+      '/Agenda/Inserir': ok({ agendamento: { paciente: { codigo: 55 } } }),
+    })
+    const r = await bookOnProdoctor(asAdmin(linked()), conn, tele)
+    expect(r).toEqual({ ok: true, pacienteCodigo: 55, teleconsultaConfirmada: true })
+  })
+
+  it('ProDoctor marcou, mas não como teleconsulta: a consulta existe e o resultado avisa', async () => {
+    api({
+      '/Agenda/Livres': livre,
+      '/Agenda/Detalhar': detalharDepois(() => new Response(JSON.stringify({ payload: { agendamento: { paciente: { codigo: 55 }, tipoAgendamento: { consulta: true, teleconsulta: false } } } }))),
+      '/Agenda/Inserir': ok({ agendamento: { paciente: { codigo: 55 } } }),
+    })
+    const r = await bookOnProdoctor(asAdmin(linked()), conn, tele)
+    expect(r).toEqual({ ok: true, pacienteCodigo: 55, teleconsultaConfirmada: false })
+  })
+
+  it('falha ao conferir não desfaz a marcação', async () => {
+    api({
+      '/Agenda/Livres': livre,
+      '/Agenda/Detalhar': detalharDepois(() => new Response('{}', { status: 500 })),
+      '/Agenda/Inserir': ok({ agendamento: { paciente: { codigo: 55 } } }),
+    })
+    const r = await bookOnProdoctor(asAdmin(linked()), conn, tele)
+    expect(r).toEqual({ ok: true, pacienteCodigo: 55, teleconsultaConfirmada: false })
+  })
+})

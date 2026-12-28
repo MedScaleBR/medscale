@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/types/database'
 import type { DashboardStats } from '@/lib/types'
+import { loadModalities } from '@/lib/appointment-modality'
 import { summarizeRevenueEntries } from '@/lib/revenue/summary'
 import { getDashboardForecast } from '@/lib/revenue/dashboard-forecast'
 
@@ -64,6 +65,8 @@ export async function getDashboardStats(
       .order('scheduled_at'),
   ])
 
+  const modalities = await loadModalities(supabase, (todayAppts.data ?? []).map((a) => a.id))
+
   const totalAppts = appts.count ?? 0
   const botAppts = appts.data?.filter((a) => a.source === 'bot').length ?? 0
 
@@ -107,7 +110,7 @@ export async function getDashboardStats(
     },
     noShow: { rate: noShowRate, total: noshow.count ?? 0 },
     pendingConfirmations: pendingConfirmations.error ? null : pendingConfirmations.data ?? [],
-    todayAgenda: todayAppts.data ?? [],
+    todayAgenda: (todayAppts.data ?? []).map((a) => ({ ...a, modality: modalities.get(a.id) ?? null })),
     traffic: trafficByChannel,
     byWorkspace,
   }

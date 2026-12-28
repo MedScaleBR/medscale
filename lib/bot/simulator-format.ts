@@ -60,6 +60,7 @@ export function describeEffect(effect: AgentEffect): string {
         effect.insurer ? `convênio ${effect.insurer.name}` : 'particular',
         effect.procedure ? effect.procedure.name : null,
         effect.reason ? `motivo: ${effect.reason}` : null,
+        effect.modality ?? null,
       ].filter(Boolean)
       return `Agendaria ${formatSimDateTime(effect.start)} em ${effect.unit_name} (${extras.join(' · ')}). Antes de gravar, a produção confere de novo se o horário está livre.`
     }
@@ -92,6 +93,8 @@ export function describeEffect(effect: AgentEffect): string {
           return 'Bloqueado: a unidade não aceita o convênio escolhido (ou não atende particular). A Clara explica e oferece as opções'
         case 'unit_required':
           return 'Bloqueado: horário confirmado sem unidade (a Clara pergunta a unidade)'
+        case 'modality_required':
+          return 'Bloqueado: falta saber se é presencial ou teleconsulta (a Clara pergunta)'
         case 'discount_not_configured':
           return 'Bloqueado: a resposta prometia um desconto que não está configurado. A mensagem foi descartada'
       }

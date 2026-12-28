@@ -47,7 +47,7 @@ import { bookOnProdoctor, cancelOnProdoctor } from '@/lib/prodoctor/booking'
 import { ProdoctorValidationError } from '@/lib/prodoctor/client'
 import { loadProdoctorConnection, loadProdoctorInsurerMap, recordProdoctorResult } from '@/lib/prodoctor/connection'
 import { escalateProdoctorFailure } from '@/lib/prodoctor/notify'
-import { buildAgentContext, loadAccountUnits, loadStoredIntake, type AgentContext, type AgentPatient } from '@/lib/llm/agent-context'
+import { buildAgentContext, collectedFields, loadAccountUnits, loadStoredIntake, type AgentContext, type AgentPatient } from '@/lib/llm/agent-context'
 import { generateReply } from '@/lib/llm/agent-reply'
 import { inferSexFromName } from '@/lib/llm/infer-sex'
 import { appointmentDedupKey, externalRequestDedupKey, queueLeadConversion } from '@/lib/meta/conversions'
@@ -573,7 +573,7 @@ export async function processIncomingMessage(params: ProcessMessageParams) {
   const patient: AgentPatient | null = patientRow
     ? { id: patientRow.id, full_name: patientRow.full_name, birth_date: patientRow.birth_date ?? null, persisted: true }
     : null
-  const collected = new Set(units.flatMap((u) => u.botSettings?.intakeFields ?? []))
+  const collected = collectedFields(units)
 
   // 6. Contexto (horários livres, consultas, catálogo, convênios) — só leitura.
   const ctx = await buildAgentContext({
@@ -706,7 +706,7 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
       }
 
       case 'book': {
-        const { result: booked, prodoctor } = await bookAppointment(ctx, plan, io, effect)
+        const { result: booked, prodoctor } = await bookAppointment(ctx, plan, io, effect, outcome)
         if (booked === 'slot_taken') outcome.bookingFailed = true
         if (booked === 'prodoctor_failed') outcome.prodoctorFailed = true
         newBooking = booked === 'ok' ? 'ok' : 'failed'
@@ -927,10 +927,11 @@ async function bookAppointment(
   ctx: AgentContext,
   plan: AgentPlan,
   io: ApplyIo,
-  effect: BookEffect
+  effect: BookEffect,
+  outcome: ApplyOutcome
 ): Promise<{ result: 'ok' | 'slot_taken' | 'prodoctor_failed'; prodoctor: boolean }> {
   const prodoctor = await isProdoctorBookingUnit(ctx, io, effect.workspace_id)
-  return { result: await bookAppointmentIn(ctx, plan, io, effect, prodoctor), prodoctor }
+  return { result: await bookAppointmentIn(ctx, plan, io, effect, prodoctor, outcome), prodoctor }
 }
 
 // prodoctorEnabled vem do cache de getAccountUnits (5 min, por instância): uma
@@ -959,7 +960,8 @@ async function bookAppointmentIn(
   plan: AgentPlan,
   io: ApplyIo,
   effect: BookEffect,
-  prodoctorUnit: boolean
+  prodoctorUnit: boolean,
+  outcome: ApplyOutcome
 ): Promise<'ok' | 'slot_taken' | 'prodoctor_failed'> {
   const { supabase, conversationId } = io
   const { accountId, accountName, patientPhone, unitById } = ctx
@@ -998,6 +1000,7 @@ async function bookAppointmentIn(
       return booked.kind
     }
     prodoctorCodes = booked.codes
+    if (booked.teleconsultaUnconfirmed) outcome.teleconsultaUnconfirmed = true
   }
 
   const { data: appt } = await supabase
@@ -1022,6 +1025,7 @@ async function bookAppointmentIn(
         health_plan: selectedInsurer.name,
       } : {}),
       ...(effect.reason ? { reason: effect.reason } : {}),
+      ...(effect.modality ? { modality: effect.modality } : {}),
       ...(prodoctorCodes ?? {}),
     })
     .select()
@@ -1118,7 +1122,7 @@ async function bookOnProdoctorUnit(
   io: ApplyIo,
   effect: BookEffect,
   appointmentType: 'consulta' | 'retorno' | null
-): Promise<{ kind: 'ok'; codes: ProdoctorCodes } | { kind: 'slot_taken' } | { kind: 'prodoctor_failed' }> {
+): Promise<{ kind: 'ok'; codes: ProdoctorCodes; teleconsultaUnconfirmed: boolean } | { kind: 'slot_taken' } | { kind: 'prodoctor_failed' }> {
   const { supabase, conversationId } = io
   const unitId = effect.workspace_id
   const fail = async (detail: string) => {
@@ -1180,11 +1184,18 @@ async function bookOnProdoctorUnit(
     convenioCodigo,
     tipo: appointmentType === 'retorno' ? 'retorno' : 'consulta',
     reason: effect.reason,
+    ...(effect.modality ? { modalidade: effect.modality } : {}),
   })
 
   if (result.ok) {
+    // Marcada, mas sem a confirmação de que é teleconsulta: a equipe confere lá.
+    const teleconsultaUnconfirmed = effect.modality === 'teleconsulta' && result.teleconsultaConfirmada !== true
+    if (teleconsultaUnconfirmed) {
+      await fail('A consulta foi marcada no ProDoctor, mas ele não confirmou que é teleconsulta. Confira o tipo do agendamento e o envio do link ao paciente.')
+    }
     return {
       kind: 'ok',
+      teleconsultaUnconfirmed,
       codes: {
         prodoctor_local_codigo: conn.localCodigo,
         prodoctor_usuario_codigo: conn.usuarioCodigo,
