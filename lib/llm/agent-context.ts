@@ -59,6 +59,10 @@ export interface AgentContext {
   /** Dados que alguma unidade coleta (vazio = account no padrão). */
   collectedFieldsAnywhere: Set<IntakeField>
   waitlistEnabled: boolean
+  /** Módulo de lembrete de retorno ligado na account. */
+  returnRemindersEnabled: boolean
+  /** Lembrete de retorno enviado há poucos dias a este telefone. */
+  returnNotice: { patientName: string; dueDate: string } | null
   patientPhone: string
   patient: AgentPatient | null
   storedIntake: StoredIntake | null
@@ -92,6 +96,7 @@ export interface AccountUnits {
   units: UnitContext[]
   accountName: string
   waitlistEnabled: boolean
+  returnRemindersEnabled?: boolean
 }
 
 /** Dados que alguma unidade coleta. Teleconsulta precisa do e-mail (o link vai para ele). */
@@ -128,6 +133,7 @@ export async function loadAccountUnits(supabase: SupabaseAdmin, accountId: strin
     units,
     accountName: account?.name ?? 'nossa clínica',
     waitlistEnabled: Array.isArray(accountModules) && accountModules.includes('waitlist'),
+    returnRemindersEnabled: Array.isArray(accountModules) && accountModules.includes('return_reminders'),
   }
 }
 
@@ -206,6 +212,7 @@ export interface BuildAgentContextInput {
   history: HistoryMessage[]
   now: Date
   channelReady: boolean
+  returnNotice?: AgentContext['returnNotice']
 }
 
 export async function buildAgentContext(input: BuildAgentContextInput): Promise<AgentContext> {
@@ -358,6 +365,8 @@ export async function buildAgentContext(input: BuildAgentContextInput): Promise<
     multiUnit,
     collectedFieldsAnywhere,
     waitlistEnabled: account.waitlistEnabled,
+    returnRemindersEnabled: account.returnRemindersEnabled ?? false,
+    returnNotice: input.returnNotice ?? null,
     patientPhone: input.patientPhone,
     patient,
     storedIntake: input.storedIntake,

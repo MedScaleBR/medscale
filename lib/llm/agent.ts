@@ -1,3 +1,4 @@
+import { loadRecentReturnNotice, optOutOfReturns } from '@/lib/returns/opt-out'
 import { createAdminClient } from '@/lib/supabase/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { sendWhatsAppMessage } from '@/lib/whatsapp/send'
@@ -151,7 +152,7 @@ async function getOrCreateConversation(
 ) {
   const { data: existing } = await supabase
     .from('conversations')
-    .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id')
+    .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id, patient_id')
     .eq('account_id', accountId)
     .eq('patient_phone', patientPhone)
     .order('started_at', { ascending: false })
@@ -167,7 +168,7 @@ async function getOrCreateConversation(
         patient_phone: patientPhone,
         workspace_id: defaultWorkspaceId,
       })
-      .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id')
+      .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id, patient_id')
       .single()
     // 23505 = unique_violation (conversations_account_phone_key). Paciente novo
     // numa conta com saudação automática no app: a mensagem dele e o echo da
@@ -177,7 +178,7 @@ async function getOrCreateConversation(
     if (insertError?.code === '23505') {
       const { data: winner } = await supabase
         .from('conversations')
-        .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id')
+        .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id, patient_id')
         .eq('account_id', accountId)
         .eq('patient_phone', patientPhone)
         .maybeSingle()
@@ -192,6 +193,7 @@ async function getOrCreateConversation(
     resolved_at?: null
     archived_at?: null
     workspace_id?: string
+    patient_id?: string
   } = {}
   if (existing.status === 'resolved' && !existing.bot_paused) {
     updates.status = 'open'
@@ -204,6 +206,10 @@ async function getOrCreateConversation(
   // numa conta que só agora tem uma unidade) — liga na unidade conhecida.
   if (!existing.workspace_id && defaultWorkspaceId) {
     updates.workspace_id = defaultWorkspaceId
+  }
+  // Conversa criada pelo lembrete de retorno: o paciente só existe a partir da resposta.
+  if (existing.patient_id === null && patientId) {
+    updates.patient_id = patientId
   }
   if (Object.keys(updates).length > 0) {
     await supabase.from('conversations').update(updates).eq('id', existing.id)
@@ -589,6 +595,7 @@ export async function processIncomingMessage(params: ProcessMessageParams) {
     history,
     now: new Date(),
     channelReady: Boolean(botConfig.phoneNumberId && botConfig.metaToken),
+    returnNotice: account.returnRemindersEnabled ? await loadRecentReturnNotice(supabase, accountId, patientPhone) : null,
   })
 
   // 7. Prompt + Claude.
@@ -730,6 +737,16 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
 
       case 'waitlist':
         await addToWaitlist(ctx, plan, io, effect)
+        break
+
+      case 'reminder_opt_out':
+        try {
+          await optOutOfReturns(supabase, accountId, patientPhone, 'clara')
+        } catch {
+          // Não derruba o resto da resposta, mas o paciente fica sabendo.
+          console.error(`[returns] opt-out não gravado conversation=${io.conversationId}`)
+          outcome.reminderOptOutFailed = true
+        }
         break
 
       default:

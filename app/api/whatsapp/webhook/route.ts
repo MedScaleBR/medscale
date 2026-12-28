@@ -1,3 +1,4 @@
+import { OPT_OUT_REPLY, optOutOfReturns, parseReturnButton } from '@/lib/returns/opt-out'
 import { NextRequest, NextResponse, after } from 'next/server'
 import crypto from 'crypto'
 import { createAdminClient } from '@/lib/supabase/server'
@@ -147,6 +148,25 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ status: 'ok' })
   }
 
+  // Lembrete de retorno que a Meta aceitou e depois não entregou (número sem
+  // WhatsApp, limite de marketing): a equipe vê na tela Retornos.
+  if (botConn && Array.isArray(value?.statuses)) {
+    const undelivered = value.statuses
+      .filter((s: { id?: string; status?: string }) => s?.status === 'failed' && s.id)
+      .map((s: { id: string }) => s.id)
+    if (undelivered.length > 0) {
+      after(async () => {
+        const { error } = await supabase
+          .from('return_reminder_sends')
+          .update({ status: 'undelivered' })
+          .eq('account_id', botConn.account_id)
+          .eq('status', 'sent')
+          .in('whatsapp_id', undelivered)
+        if (error) console.error('[returns] status de entrega não gravado')
+      })
+    }
+  }
+
   if (!value?.messages) {
     return NextResponse.json({ status: 'ignored' })
   }
@@ -267,9 +287,28 @@ export async function POST(req: NextRequest) {
       return
     }
 
+    // Botões do lembrete de retorno. "Quero agendar" segue como texto para a
+    // Clara; "Não quero lembretes" é registrado aqui, mesmo com a Clara pausada.
+    const returnButton = parseReturnButton(message)
+    if (returnButton?.kind === 'opt_out') {
+      try {
+        await optOutOfReturns(supabase, accountId, from, 'button')
+        if (botConn.phone_number_id && botConn.meta_token) {
+          await sendWhatsAppMessage({
+            to: from, message: OPT_OUT_REPLY,
+            phoneNumberId: botConn.phone_number_id, token: decryptToken(botConn.meta_token),
+          })
+        }
+      } catch (err) {
+        console.error('[returns] opt-out pelo botão falhou', err)
+        if (webhookLog) await supabase.from('webhook_logs').update({ error: String(err) }).eq('id', webhookLog.id)
+      }
+      return
+    }
+
     // Imagem/documento numa unidade que pede a foto da carteirinha: salva o
     // arquivo e a Clara recebe um texto de sistema no lugar da imagem.
-    let incomingText: string | null = text
+    let incomingText: string | null = returnButton?.kind === 'book' ? returnButton.text : text
     let unsupportedReply: string | undefined
 
     // Áudio: transcreve e a Clara recebe o texto. Acima de 2 minutos ou com

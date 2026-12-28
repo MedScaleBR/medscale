@@ -54,6 +54,8 @@ export const PREFERENCE_MARKER = /^[\t ]*PREFERENCIA_HORARIO:[\t ]*([^\r\n]*)\r?
 export const MODALITY_MARKER = /^[\t ]*MODALIDADE:[\t ]*([^\r\n]*)\r?$/gm
 // Unidade com agenda externa: fecha a coleta e dispara o handoff da solicitação.
 export const SCHEDULING_REQUEST_MARKER = /^[\t ]*SOLICITACAO_AGENDAMENTO[\t ]*\r?$/gm
+// O paciente pediu para não receber lembretes de retorno.
+export const REMINDER_OPT_OUT_MARKER = /^[\t ]*NAO_RECEBER_LEMBRETES[\t ]*\r?$/gm
 
 export const HANDOFF_MARKER = '[HANDOFF]'
 
@@ -101,6 +103,8 @@ export interface ParsedMarkers {
   modality: string | null
   /** A Clara fechou a coleta de uma unidade com agenda externa. */
   schedulingRequested: boolean
+  /** O paciente não quer mais lembretes de retorno. */
+  reminderOptOut: boolean
   /** O Claude sinalizou transferência para atendimento humano. */
   handoffRequested: boolean
   /**
@@ -151,6 +155,7 @@ export function parseMarkers(rawMessage: string): ParsedMarkers {
     .replace(PREFERENCE_MARKER, '')
     .replace(MODALITY_MARKER, '')
     .replace(SCHEDULING_REQUEST_MARKER, '')
+    .replace(REMINDER_OPT_OUT_MARKER, '')
     .trim()
 
   return {
@@ -172,6 +177,7 @@ export function parseMarkers(rawMessage: string): ParsedMarkers {
     preference: lastLineValue(rawMessage, PREFERENCE_MARKER),
     modality: lastLineValue(rawMessage, MODALITY_MARKER),
     schedulingRequested: [...rawMessage.matchAll(SCHEDULING_REQUEST_MARKER)].length > 0,
+    reminderOptOut: [...rawMessage.matchAll(REMINDER_OPT_OUT_MARKER)].length > 0,
     handoffRequested: cleanedMessage.includes(HANDOFF_MARKER),
     cleanedMessage,
     messageForPatient: cleanedMessage.replace(HANDOFF_MARKER, '').trim(),

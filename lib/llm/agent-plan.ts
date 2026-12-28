@@ -146,6 +146,7 @@ export type AgentEffect =
     }
   | { kind: 'cancel'; appointment_id: string; after_outsourced_request: boolean }
   | { kind: 'waitlist'; workspace_id: string; unit_name: string; date: string; time: string | null }
+  | { kind: 'reminder_opt_out' }
   | {
       kind: 'handoff'
       reason: HandoffTriggerReason
@@ -174,6 +175,8 @@ export interface MessagePlan {
   /** Handoff pedido fora do horário: a mensagem de fora do horário vai junto. */
   outOfHoursAppend: string | null
   realHandoff: boolean
+  /** A resposta só trata do pedido para não receber lembretes. */
+  optOutOnly?: boolean
   lastAssistantContent: string | undefined
 }
 
@@ -188,6 +191,8 @@ export interface ApplyOutcome {
   teleconsultaUnconfirmed?: boolean
   outsourcedMessage: string | null
   cancellationFailed: boolean
+  /** O pedido para não receber lembretes não foi gravado. */
+  reminderOptOutFailed?: boolean
 }
 
 export interface ExternalRequestPlan {
@@ -228,6 +233,9 @@ export interface PlanProbes {
 
 const DEFAULT_PROBES: PlanProbes = { isHandoffAvailableNow: realIsHandoffAvailableNow }
 
+const OPT_OUT_FAILED_MESSAGE =
+  'Não consegui registrar agora o seu pedido para não receber lembretes. Pode me mandar de novo daqui a alguns minutos?'
+
 export function resolveFinalMessage(m: MessagePlan, outcome: ApplyOutcome): string {
   let message: string
   if (m.fixed !== null) message = m.fixed
@@ -248,6 +256,10 @@ export function resolveFinalMessage(m: MessagePlan, outcome: ApplyOutcome): stri
     message = m.externalRequest.inHours
       ? externalRequestInHoursMessage(m.externalRequest.unitName)
       : externalRequestOutOfHoursMessage(m.externalRequest.unitName)
+  }
+  if (outcome.reminderOptOutFailed) {
+    // Pedido sozinho: a confirmação do Claude seria falsa, então sai.
+    message = m.optOutOnly || !message ? OPT_OUT_FAILED_MESSAGE : `${message}\n\n${OPT_OUT_FAILED_MESSAGE}`
   }
   if (m.outOfHoursAppend) {
     message = message ? `${message}\n\n${m.outOfHoursAppend}` : m.outOfHoursAppend
@@ -601,6 +613,14 @@ export async function planEffects(
     }
   }
 
+  if (markers.reminderOptOut) {
+    effects.push(
+      ctx.returnRemindersEnabled
+        ? { kind: 'reminder_opt_out' }
+        : { kind: 'ignored_marker', marker: 'NAO_RECEBER_LEMBRETES', reason: 'module_disabled' }
+    )
+  }
+
   // Solicitação de agendamento (unidade com agenda externa). Só vale numa
   // unidade 'external' e com todos os dados que ela coleta.
   let externalRequest: Omit<ExternalRequestPlan, 'inHours'> | null = null
@@ -755,6 +775,7 @@ export async function planEffects(
     externalRequest: externalPlan ? { unitName: externalPlan.unitName, inHours: externalPlan.inHours } : null,
     outOfHoursAppend,
     realHandoff,
+    optOutOnly: effects.length > 0 && effects.every((e) => e.kind === 'reminder_opt_out'),
     lastAssistantContent,
   }
 

@@ -12,6 +12,7 @@ export const MODULE_ROUTES: Record<ModuleSlug, { href: string; label: string }> 
   locations: { href: '/locais', label: 'Meus locais' },
   schedule: { href: '/expediente', label: 'Meu expediente' },
   waitlist: { href: '/lista-espera', label: 'Lista de espera' },
+  return_reminders: { href: '/retornos', label: 'Retornos' },
   campaigns: { href: '/trafego', label: 'Atribuição' },
   patients: { href: '/pacientes', label: 'Meus pacientes' },
   settings: { href: '/configuracoes', label: 'Configuração' },
@@ -40,6 +41,7 @@ export const OVERRIDABLE_MODULES: ModuleSlug[] = [
   'locations',
   'schedule',
   'waitlist',
+  'return_reminders',
   'campaigns',
   'transcriptions',
 ]

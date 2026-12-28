@@ -360,3 +360,21 @@ select cron.schedule(
     );
   $$
 );
+
+-- RETURN-REMINDERS: avisa o paciente perto da data do retorno registrado pelo
+-- médico. Dias úteis, 10:10 a 15:10 em São Paulo (13 a 18 UTC). Depende de
+-- migration_lembrete_retorno.sql e do template return_reminder aprovado.
+select cron.schedule(
+  'return-reminders',
+  '10 13-18 * * 1-5',
+  $$
+    select net.http_post(
+      url     := 'https://medscalebr.com/api/cron/return-reminders',
+      headers := jsonb_build_object(
+        'Content-Type',  'application/json',
+        'Authorization', 'Bearer ' || public.cron_secret()
+      ),
+      body    := '{}'::jsonb
+    );
+  $$
+);

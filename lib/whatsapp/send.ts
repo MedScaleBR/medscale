@@ -1,6 +1,7 @@
 import { toWhatsAppMarkup } from '@/lib/bot/rich-text'
 import { graphUrl } from '@/lib/meta/graph'
 import { TEMPLATE_LANGUAGE } from '@/lib/outsourced/templates'
+import { RETURN_BOOK_PAYLOAD, RETURN_OPT_OUT_PAYLOAD } from '@/lib/returns/template'
 
 interface SendMessageParams {
   to: string // formato E.164: +5511999999999
@@ -240,4 +241,56 @@ export async function sendTemplateMessage({ to, phoneNumberId, token, templateNa
   if (!response.ok) throw new Error(`WhatsApp API error: ${response.status}`)
 
   return response.json()
+}
+
+export type ReturnSendResult =
+  /** messageId/waId null se a Meta aceitou mas a resposta veio ilegível. */
+  | { kind: 'sent'; messageId: string | null; waId: string | null }
+  /** Recusado: com certeza não saiu. */
+  | { kind: 'rejected'; code: number | null }
+  /** Rede, tempo esgotado ou erro 5xx: pode ter saído. Nunca reenviar. */
+  | { kind: 'uncertain' }
+
+/** Lembrete de retorno. Não lança: quem chama precisa distinguir "não saiu" de "não sei". */
+export async function sendReturnReminderTemplate(p: {
+  to: string
+  phoneNumberId: string
+  token: string
+  reminderId: string
+  params: string[]
+}): Promise<ReturnSendResult> {
+  let response: Response
+  try {
+    response = await fetch(graphUrl(`/${p.phoneNumberId}/messages`), {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${p.token}`, 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(15_000),
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        to: p.to,
+        type: 'template',
+        template: {
+          name: 'return_reminder',
+          language: { code: TEMPLATE_LANGUAGE },
+          components: [
+            { type: 'body', parameters: p.params.map((text) => ({ type: 'text', text })) },
+            ...[RETURN_BOOK_PAYLOAD, RETURN_OPT_OUT_PAYLOAD].map((prefix, index) => ({
+              type: 'button',
+              sub_type: 'quick_reply',
+              index: String(index),
+              parameters: [{ type: 'payload', payload: `${prefix}${p.reminderId}` }],
+            })),
+          ],
+        },
+      }),
+    })
+  } catch {
+    return { kind: 'uncertain' }
+  }
+  const body = await response.json().catch(() => null)
+  if (response.ok) {
+    return { kind: 'sent', messageId: body?.messages?.[0]?.id ?? null, waId: body?.contacts?.[0]?.wa_id ?? null }
+  }
+  if (response.status >= 500) return { kind: 'uncertain' }
+  return { kind: 'rejected', code: typeof body?.error?.code === 'number' ? body.error.code : null }
 }
