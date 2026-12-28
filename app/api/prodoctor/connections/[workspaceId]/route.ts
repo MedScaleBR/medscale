@@ -5,7 +5,7 @@ import { parseConnectionBody } from '@/lib/prodoctor/validate'
 import { invalidateProdoctorSlots } from '@/lib/prodoctor/slots'
 import { invalidateBotConfigCache } from '@/lib/bot/config'
 import {
-  authorizeProdoctorAdmin, CONNECTION_PUBLIC_COLUMNS, loadAgendaSyncRows, loadUnit, toUnitDto, unitNotFound,
+  authorizeProdoctorAdmin, CONNECTION_PUBLIC_COLUMNS, loadAgendaSyncRows, loadTeleconsultaRows, loadUnit, toUnitDto, unitNotFound,
   type ConnectionPublicRow,
 } from '@/lib/prodoctor/route-helpers'
 
@@ -72,6 +72,12 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ work
     patch.agenda_sync_enabled = body.agendaSyncEnabled
   }
 
+  const teleconsultaBefore = await loadTeleconsultaRows(admin, { workspaceId })
+  if (body.teleconsultaEnabled !== undefined) {
+    if (teleconsultaBefore === null) return bad('A teleconsulta ainda não está disponível neste ambiente.')
+    patch.teleconsulta_enabled = body.teleconsultaEnabled
+  }
+
   const merged = { ...(existing ?? { enabled: false, local_codigo: null, usuario_codigo: null }), ...patch } as
     ConnectionPublicRow & Record<string, unknown>
 
@@ -86,6 +92,10 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ work
   if (body.agendaSyncEnabled === true && !(merged.enabled && merged.local_codigo != null && merged.usuario_codigo != null)) {
     return bad('Ligue a integração com o ProDoctor antes de mostrar a agenda de lá.')
   }
+  if (body.teleconsultaEnabled === true && !merged.enabled) {
+    return bad('Ligue a integração com o ProDoctor antes de atender teleconsulta.')
+  }
+  if (merged.enabled === false && teleconsultaBefore?.get(workspaceId)) patch.teleconsulta_enabled = false
   // Conexão desligada: a opção desliga junto (as importadas saem pelo trigger).
   if (agendaBefore !== null && merged.enabled === false && (body.agendaSyncEnabled ?? agendaBefore.get(workspaceId)?.agenda_sync_enabled)) {
     patch.agenda_sync_enabled = false
@@ -105,6 +115,9 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ work
 
   const { api_key_enc: _k, api_password_enc: _p, ...safe } = merged as Record<string, unknown>
   void _k; void _p
-  const agendaAfter = await loadAgendaSyncRows(admin, { workspaceId })
-  return NextResponse.json(toUnitDto(unit, { ...safe, workspace_id: workspaceId } as unknown as ConnectionPublicRow, agendaAfter))
+  const [agendaAfter, teleconsultaAfter] = await Promise.all([
+    loadAgendaSyncRows(admin, { workspaceId }),
+    loadTeleconsultaRows(admin, { workspaceId }),
+  ])
+  return NextResponse.json(toUnitDto(unit, { ...safe, workspace_id: workspaceId } as unknown as ConnectionPublicRow, agendaAfter, teleconsultaAfter))
 }
