@@ -30,6 +30,7 @@ import type { InsurerOption } from '@/components/billing/PatientInsurances'
 import type { WorkspaceOption } from './AgendaClient'
 import { PENDING_EXTERNAL_STATUS, type Database } from '@/types/database'
 import { appointmentEventStyle, PENDING_EVENT_STYLE, PENDING_LEGEND_LABEL, prodoctorEventStyle } from './event-style'
+import { withModality } from '@/lib/appointment-modality'
 import type { BusyBlock } from '@/lib/google/reconcile'
 
 type Appointment = Database['public']['Tables']['appointments']['Row']
@@ -157,7 +158,7 @@ export function CalendarView({
         const start = new Date(a.scheduled_at)
         const end = new Date(start.getTime() + a.duration_min * 60_000)
         const unit = a.workspace_id ? nameByWorkspace[a.workspace_id] : null
-        const baseTitle = multiUnit && unit ? `${a.patient_name} · ${unit}` : a.patient_name
+        const baseTitle = withModality(multiUnit && unit ? `${a.patient_name} · ${unit}` : a.patient_name, a.modality)
         return {
           kind: 'appointment',
           id: a.id,
@@ -246,6 +247,7 @@ export function CalendarView({
       scheduled_at: toDatetimeLocal(new Date(a.scheduled_at)),
       duration_min: a.duration_min,
       type: a.type,
+      modality: a.modality ?? null,
       status: a.status,
       notes: a.notes ?? '',
       price: a.price != null ? String(a.price) : '',

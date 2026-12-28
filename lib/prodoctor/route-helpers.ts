@@ -63,7 +63,26 @@ export async function loadAgendaSyncRows(
   )
 }
 
-export function toUnitDto(unit: UnitRow, row: ConnectionPublicRow | null, agenda?: Map<string, AgendaSyncRow> | null) {
+/** "Atende teleconsulta" por unidade, também à parte; null = migration pendente. */
+export async function loadTeleconsultaRows(
+  admin: Admin,
+  filter: { accountId: string } | { workspaceId: string },
+): Promise<Map<string, boolean> | null> {
+  let query = admin.from('prodoctor_connections').select('workspace_id, teleconsulta_enabled')
+  query = 'accountId' in filter ? query.eq('account_id', filter.accountId) : query.eq('workspace_id', filter.workspaceId)
+  const { data, error } = await query
+  if (error) return null
+  const rows = (Array.isArray(data) ? data : []) as { workspace_id: string; teleconsulta_enabled?: boolean }[]
+  if (rows.some((r) => r.teleconsulta_enabled === undefined)) return null
+  return new Map(rows.map((r) => [r.workspace_id, r.teleconsulta_enabled === true]))
+}
+
+export function toUnitDto(
+  unit: UnitRow,
+  row: ConnectionPublicRow | null,
+  agenda?: Map<string, AgendaSyncRow> | null,
+  teleconsulta?: Map<string, boolean> | null,
+) {
   const agendaRow = agenda?.get(unit.id) ?? null
   return {
     workspaceId: unit.id,
@@ -85,6 +104,7 @@ export function toUnitDto(unit: UnitRow, row: ConnectionPublicRow | null, agenda
     // null: opção indisponível (migration pendente).
     agendaSyncEnabled: agenda ? (agendaRow?.agenda_sync_enabled ?? false) : null,
     agendaSyncedAt: agendaRow?.agenda_synced_at ?? null,
+    teleconsultaEnabled: teleconsulta ? (teleconsulta.get(unit.id) ?? false) : null,
   }
 }
 

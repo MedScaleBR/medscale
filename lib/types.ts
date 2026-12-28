@@ -1,4 +1,4 @@
-import type { AppointmentSource, AppointmentStatus, AppointmentType } from '@/types/database'
+import type { AppointmentModality, AppointmentSource, AppointmentStatus, AppointmentType } from '@/types/database'
 import type { RevenueForecast } from '@/lib/revenue/forecast'
 
 export interface TodayAgendaItem {
@@ -9,6 +9,7 @@ export interface TodayAgendaItem {
   type: AppointmentType | null
   source: AppointmentSource
   status: AppointmentStatus
+  modality?: AppointmentModality | null
 }
 
 export interface TrafficChannelStats {

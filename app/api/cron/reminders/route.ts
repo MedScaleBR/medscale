@@ -3,6 +3,8 @@ import { requireCronAuth } from '@/lib/cron-auth'
 import { createAdminClient } from '@/lib/supabase/server'
 import { sendReminderTemplate } from '@/lib/whatsapp/send'
 import { decryptToken } from '@/lib/crypto'
+import { loadModalities } from '@/lib/appointment-modality'
+import { TELECONSULTA_REMINDER_PLACE } from '@/lib/bot/teleconsulta'
 
 // Disparado pelo Supabase pg_cron (ver supabase/cron.sql) uma vez por hora, no
 // ponto. Envia lembrete de consulta a pacientes com consulta entre 23h e 25h no
@@ -33,7 +35,7 @@ export async function POST(req: NextRequest) {
   const workspaceIds = [...new Set(appointments.map((a) => a.workspace_id))]
   const accountIds = [...new Set(appointments.map((a) => a.account_id))]
 
-  const [{ data: workspaces }, { data: botConfigs }] = await Promise.all([
+  const [{ data: workspaces }, { data: botConfigs }, modalities] = await Promise.all([
     supabase
       .from('workspaces')
       .select('id, name, address, city, state, zip_code')
@@ -42,6 +44,7 @@ export async function POST(req: NextRequest) {
       .from('bot_config')
       .select('account_id, phone_number_id, meta_token')
       .in('account_id', accountIds),
+    loadModalities(supabase, appointments.map((a) => a.id)),
   ])
 
   const workspaceById = new Map((workspaces ?? []).map((w) => [w.id, w]))
@@ -61,7 +64,9 @@ export async function POST(req: NextRequest) {
       .join(', ')
 
     // Endereço da unidade > cidade/UF > nome da unidade (a Meta rejeita param vazio).
-    const address = structuredAddress || workspace.name
+    // Teleconsulta: nunca o endereço.
+    const address =
+      modalities.get(appt.id) === 'teleconsulta' ? TELECONSULTA_REMINDER_PLACE : structuredAddress || workspace.name
 
     try {
       await sendReminderTemplate({

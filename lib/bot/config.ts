@@ -58,6 +58,9 @@ export interface UnitContext extends UnitWorkingDays {
   // Agenda oficial no ProDoctor (conexão ligada em prodoctor_connections).
   // Sempre false em unidade terceirizada ou com agenda externa.
   prodoctorEnabled: boolean
+  // Atende teleconsulta: a Clara pergunta a modalidade. Só com o ProDoctor
+  // valendo na unidade. Ausente = false.
+  teleconsultaEnabled?: boolean
 }
 
 // Dados que o ProDoctor exige para marcar: entram na coleta da unidade.
@@ -163,6 +166,17 @@ export async function getAccountUnits(accountId: string): Promise<UnitContext[]>
       (r) => (r.error ? [] : ((r.data ?? []) as { workspace_id: string }[])),
       () => []
     )
+  // À parte: sem a coluna (migration pendente), ninguém atende teleconsulta e o
+  // ProDoctor continua ligado.
+  const teleconsultaQuery = supabase
+    .from('prodoctor_connections')
+    .select('workspace_id, teleconsulta_enabled')
+    .eq('account_id', accountId)
+    .eq('enabled', true)
+    .then(
+      (r) => (r.error ? [] : ((r.data ?? []) as { workspace_id: string; teleconsulta_enabled?: boolean }[])),
+      () => []
+    )
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date())
   type RuleRow = {
     workspace_id: string
@@ -181,7 +195,7 @@ export async function getAccountUnits(accountId: string): Promise<UnitContext[]>
       .order('day_of_week')
       .order('start_time')
   const ruleColumns = 'workspace_id, day_of_week, start_time, end_time'
-  const [rulesResult, { data: extras }, { data: blocks }, prodoctorRows] = await Promise.all([
+  const [rulesResult, { data: extras }, { data: blocks }, prodoctorRows, teleconsultaRows] = await Promise.all([
     // Sem as colunas de repetição (migration pendente), toda regra vale toda semana.
     loadRules(`${ruleColumns}, interval_weeks, anchor_date`).then((r) => (r.error ? loadRules(ruleColumns) : r)),
     // Datas avulsas abertas (ex.: um sábado pontual) — contam como dia de atendimento.
@@ -203,8 +217,10 @@ export async function getAccountUnits(accountId: string): Promise<UnitContext[]>
       .lte('date', addDaysToDate(today, BLOCKED_DATES_HORIZON_DAYS))
       .order('date'),
     prodoctorQuery,
+    teleconsultaQuery,
   ])
   const prodoctorIds = new Set(prodoctorRows.map((r) => r.workspace_id))
+  const teleconsultaIds = new Set(teleconsultaRows.filter((r) => r.teleconsulta_enabled === true).map((r) => r.workspace_id))
   const rules = (rulesResult.data ?? []) as unknown as RuleRow[]
   const blockedDates = new Map<string, string[]>()
   for (const block of (blocks ?? []) as { workspace_id: string; date: string; type?: string; start_time?: string | null }[]) {
@@ -275,6 +291,7 @@ export async function getAccountUnits(accountId: string): Promise<UnitContext[]>
       botSettings,
       acceptsPrivate: w.accepts_private ?? null,
       prodoctorEnabled,
+      teleconsultaEnabled: prodoctorEnabled && teleconsultaIds.has(w.id),
     }
   })
 }
