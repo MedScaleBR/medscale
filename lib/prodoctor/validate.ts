@@ -17,6 +17,8 @@ export interface ConnectionBody {
   enabled?: boolean
   /** Mostrar na /agenda as consultas marcadas no ProDoctor. */
   agendaSyncEnabled?: boolean
+  /** A Clara pergunta se a consulta é presencial ou teleconsulta. */
+  teleconsultaEnabled?: boolean
 }
 
 export interface InsurerMapItem {
@@ -71,6 +73,10 @@ export function parseConnectionBody(body: unknown): Parsed<ConnectionBody> {
   if (body.agendaSyncEnabled !== undefined) {
     if (typeof body.agendaSyncEnabled !== 'boolean') return { ok: false, error: 'Valor inválido para a agenda do ProDoctor.' }
     value.agendaSyncEnabled = body.agendaSyncEnabled
+  }
+  if (body.teleconsultaEnabled !== undefined) {
+    if (typeof body.teleconsultaEnabled !== 'boolean') return { ok: false, error: 'Valor inválido para a teleconsulta.' }
+    value.teleconsultaEnabled = body.teleconsultaEnabled
   }
 
   return { ok: true, value }

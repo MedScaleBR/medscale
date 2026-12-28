@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import type { Database } from '@/types/database'
+import type { AppointmentModality, Database } from '@/types/database'
 import {
   ProdoctorValidationError,
   prodoctorErrorText,
@@ -28,7 +28,9 @@ const COMPLEMENTO: Record<ProdoctorBookingOrigin, string> = {
 }
 
 export type ProdoctorBookResult =
-  | { ok: true; pacienteCodigo: number }
+  // teleconsultaConfirmada só vem na teleconsulta; false = marcado, mas o
+  // ProDoctor não confirmou a modalidade (a equipe precisa conferir).
+  | { ok: true; pacienteCodigo: number; teleconsultaConfirmada?: boolean }
   | { ok: false; reason: 'slot_taken' }
   | { ok: false; reason: 'needs_team'; detail: string } // texto pt-BR para a equipe
 
@@ -54,6 +56,8 @@ interface AgendamentoId {
 
 interface AgendamentoResp {
   paciente?: { codigo?: number | null } | null
+  teleconsulta?: { id?: string | null } | null
+  tipoAgendamento?: { teleconsulta?: boolean | null } | null
 }
 
 export function agendamentoId(localCodigo: number, usuarioCodigo: number, start: Date): AgendamentoId {
@@ -76,19 +80,25 @@ export function buildAgendamentoBody(
     tipo: 'consulta' | 'retorno'
     reason: string | null
     origin?: ProdoctorBookingOrigin
+    modalidade?: AppointmentModality
   },
   pacienteCodigo: number,
 ) {
   const id = agendamentoId(conn.localCodigo, conn.usuarioCodigo, input.start)
   const telefone = prodoctorPhoneNumber(input.patient.phone)
+  const teleconsulta = input.modalidade === 'teleconsulta'
   const agendamento = {
     ...id,
     paciente: { codigo: pacienteCodigo },
     convenio: { codigo: input.convenioCodigo },
-    tipoAgendamento: input.tipo === 'retorno' ? { retorno: true } : { consulta: true },
+    tipoAgendamento: {
+      ...(input.tipo === 'retorno' ? { retorno: true } : { consulta: true }),
+      ...(teleconsulta ? { teleconsulta: true } : {}),
+    },
     telefone: telefone ? { numero: telefone } : undefined,
     email: input.patient.email || undefined,
-    naoEnviarMsgConfirmacao: true,
+    // Na teleconsulta é o ProDoctor que envia o link: não silencia a mensagem de lá.
+    naoEnviarMsgConfirmacao: !teleconsulta,
     complemento: COMPLEMENTO[input.origin ?? 'clara'] + (input.reason ? ' — ' + input.reason : ''),
   }
   return { agendamento, agendamentoAlertas: ALERTAS_SUPRIMIDOS }
@@ -110,6 +120,10 @@ function pacienteCodigoOf(ag: AgendamentoResp | null | undefined): number | null
   return typeof c === 'number' && c > 0 ? c : null
 }
 
+function isTeleconsulta(ag: AgendamentoResp | null | undefined): boolean {
+  return !!ag?.teleconsulta?.id || ag?.tipoAgendamento?.teleconsulta === true
+}
+
 function alertsText(err: ProdoctorValidationError): string {
   return err.alerts.map(a => a.mensagem || a.titulo).filter(Boolean).join('; ') || err.message
 }
@@ -129,8 +143,13 @@ export async function bookOnProdoctor(
     reason: string | null
     /** Padrão: Clara. */
     origin?: ProdoctorBookingOrigin
+    /** Ausente = presencial, como sempre foi. Teleconsulta exige o e-mail do paciente. */
+    modalidade?: AppointmentModality
   },
 ): Promise<ProdoctorBookResult> {
+  if (input.modalidade === 'teleconsulta' && !input.patient.email?.trim()) {
+    return { ok: false, reason: 'needs_team', detail: 'Teleconsulta sem o e-mail do paciente.' }
+  }
   let failure: unknown | null = null
   try {
     if (!(await isProdoctorSlotFree(conn, input.start))) return { ok: false, reason: 'slot_taken' }
@@ -179,7 +198,10 @@ export async function bookOnProdoctor(
       failure = new ProdoctorValidationError('ProDoctor devolveu o agendamento com outro paciente')
       return { ok: false, reason: 'needs_team', detail: 'O ProDoctor devolveu o agendamento com outro paciente.' }
     }
-    return { ok: true, pacienteCodigo }
+    if (input.modalidade !== 'teleconsulta') return { ok: true, pacienteCodigo }
+    // A consulta já existe: falhar aqui só deixa a modalidade sem confirmação.
+    const teleconsultaConfirmada = isTeleconsulta(criado) || isTeleconsulta(await detalhar(conn, id).catch(() => null))
+    return { ok: true, pacienteCodigo, teleconsultaConfirmada }
   } catch (err) {
     failure = err
     const detail = err instanceof ProdoctorValidationError && err.alerts.length > 0

@@ -73,6 +73,7 @@ export type HandoffTriggerReason =
   | 'prodoctor_falha'
 export type PatientSex = 'feminino' | 'masculino'
 export type SchedulingMode = 'internal' | 'external'
+export type AppointmentModality = 'presencial' | 'teleconsulta'
 export type IntakeField =
   | 'full_name'
   | 'birth_date'
@@ -844,6 +845,7 @@ export interface Database {
           prodoctor_local_codigo: number | null
           prodoctor_usuario_codigo: number | null
           prodoctor_paciente_codigo: number | null
+          modality: AppointmentModality | null // null = não informada
           reason: string | null
           created_at: string
           updated_at: string
@@ -1345,6 +1347,7 @@ export interface Database {
           agenda_sync_enabled: boolean
           agenda_sync_started_at: string | null
           agenda_synced_at: string | null
+          teleconsulta_enabled: boolean
           created_at: string
           updated_at: string
           updated_by: string | null

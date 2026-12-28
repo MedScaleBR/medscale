@@ -3798,3 +3798,11 @@ create policy "prodoctor_agenda_events: leitura da unidade"
 
 revoke all on public.prodoctor_agenda_events from anon, authenticated;
 grant select on public.prodoctor_agenda_events to authenticated;
+
+-- Teleconsulta pelo ProDoctor (migration_prodoctor_teleconsulta.sql).
+alter table public.prodoctor_connections
+  add column if not exists teleconsulta_enabled boolean not null default false;
+
+-- null: consulta sem modalidade informada (as antigas e as das outras unidades).
+alter table public.appointments
+  add column if not exists modality text check (modality in ('presencial', 'teleconsulta'));

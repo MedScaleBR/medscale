@@ -53,6 +53,7 @@ export function buildAgentPrompt(ctx: AgentContext): { stable: string; dynamic: 
       coverage: ctx.coverageByUnit[u.id],
       prodoctorUnavailable: ctx.prodoctorUnavailableUnitIds.includes(u.id),
       prodoctorEnabled: u.prodoctorEnabled,
+      teleconsultaEnabled: u.teleconsultaEnabled,
     })),
     freeSlotsByUnit: ctx.freeSlotsByUnit,
     procedureCatalogByUnit: ctx.procedureCatalogByUnit,

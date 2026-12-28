@@ -356,3 +356,66 @@ describe('agenda do ProDoctor na /agenda (opção da unidade)', () => {
     expect(res.status).toBe(400)
   })
 })
+
+describe('teleconsulta (opção da unidade)', () => {
+  const PENDING = { data: null, error: { code: '42703', message: 'column does not exist' } }
+  function setupTele(conn: Record<string, unknown>, tele: unknown) {
+    mock = createSupabaseMock({
+      workspaces: { select: { data: WS, error: null } },
+      prodoctor_connections: {
+        select: (call) => {
+          const cols = String(call.filters.find((f) => f[0] === 'select')?.[1])
+          if (cols.includes('teleconsulta_enabled')) return tele as { data: unknown; error: unknown }
+          if (cols.includes('agenda_sync_enabled')) return PENDING
+          return { data: conn, error: null }
+        },
+        update: { data: null, error: null },
+      },
+    })
+    g.admin = mock
+  }
+  const ON = () => savedRow({ enabled: true, local_codigo: 3, usuario_codigo: 7 })
+  const OFF_ROW = { data: [{ workspace_id: 'w1', teleconsulta_enabled: false }], error: null }
+  const payload = () => mock.callsTo('prodoctor_connections', 'update')[0].payload as Record<string, unknown>
+
+  it('liga com a integração ligada', async () => {
+    setupTele(ON(), OFF_ROW)
+    const res = await putConnection(json('/x', 'PUT', { teleconsultaEnabled: true }), params())
+    expect(res.status).toBe(200)
+    expect(payload().teleconsulta_enabled).toBe(true)
+    expect((await res.json()).teleconsultaEnabled).toBe(false) // relido do banco
+  })
+
+  it('recusa ligar com a integração desligada', async () => {
+    setupTele(savedRow({ local_codigo: 3, usuario_codigo: 7 }), OFF_ROW)
+    const res = await putConnection(json('/x', 'PUT', { teleconsultaEnabled: true }), params())
+    expect(res.status).toBe(400)
+    expect(mock.callsTo('prodoctor_connections', 'update')).toHaveLength(0)
+  })
+
+  it('desligar a conexão desliga a opção junto', async () => {
+    setupTele(ON(), { data: [{ workspace_id: 'w1', teleconsulta_enabled: true }], error: null })
+    await putConnection(json('/x', 'PUT', { enabled: false }), params())
+    expect(payload()).toMatchObject({ enabled: false, teleconsulta_enabled: false })
+  })
+
+  it('salvar sem mexer na opção não a altera', async () => {
+    setupTele(ON(), OFF_ROW)
+    await putConnection(json('/x', 'PUT', { enabled: true }), params())
+    expect(payload()).not.toHaveProperty('teleconsulta_enabled')
+  })
+
+  it('sem a migration: opção indisponível (null) e ligar é recusado', async () => {
+    setupTele(ON(), PENDING)
+    const saved = await putConnection(json('/x', 'PUT', { enabled: true }), params())
+    expect(saved.status).toBe(200)
+    expect((await saved.json()).teleconsultaEnabled).toBeNull()
+    const res = await putConnection(json('/x', 'PUT', { teleconsultaEnabled: true }), params())
+    expect(res.status).toBe(400)
+  })
+
+  it('valor que não é booleano é recusado', async () => {
+    setupTele(ON(), OFF_ROW)
+    expect((await putConnection(json('/x', 'PUT', { teleconsultaEnabled: 'sim' }), params())).status).toBe(400)
+  })
+})

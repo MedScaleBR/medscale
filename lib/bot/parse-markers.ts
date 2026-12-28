@@ -50,6 +50,8 @@ export const CPF_MARKER = /^[\t ]*CPF:[\t ]*([^\r\n]*)\r?$/gm
 export const EMAIL_MARKER = /^[\t ]*EMAIL:[\t ]*([^\r\n]*)\r?$/gm
 export const REASON_MARKER = /^[\t ]*MOTIVO_CONSULTA:[\t ]*([^\r\n]*)\r?$/gm
 export const PREFERENCE_MARKER = /^[\t ]*PREFERENCIA_HORARIO:[\t ]*([^\r\n]*)\r?$/gm
+// Presencial ou teleconsulta (unidade ProDoctor com a opção ligada).
+export const MODALITY_MARKER = /^[\t ]*MODALIDADE:[\t ]*([^\r\n]*)\r?$/gm
 // Unidade com agenda externa: fecha a coleta e dispara o handoff da solicitação.
 export const SCHEDULING_REQUEST_MARKER = /^[\t ]*SOLICITACAO_AGENDAMENTO[\t ]*\r?$/gm
 
@@ -95,6 +97,8 @@ export interface ParsedMarkers {
   reason: string | null
   /** PREFERENCIA_HORARIO cru, ou null. */
   preference: string | null
+  /** MODALIDADE crua, ou null. */
+  modality: string | null
   /** A Clara fechou a coleta de uma unidade com agenda externa. */
   schedulingRequested: boolean
   /** O Claude sinalizou transferência para atendimento humano. */
@@ -145,6 +149,7 @@ export function parseMarkers(rawMessage: string): ParsedMarkers {
     .replace(EMAIL_MARKER, '')
     .replace(REASON_MARKER, '')
     .replace(PREFERENCE_MARKER, '')
+    .replace(MODALITY_MARKER, '')
     .replace(SCHEDULING_REQUEST_MARKER, '')
     .trim()
 
@@ -165,6 +170,7 @@ export function parseMarkers(rawMessage: string): ParsedMarkers {
     email: lastLineValue(rawMessage, EMAIL_MARKER),
     reason: lastLineValue(rawMessage, REASON_MARKER),
     preference: lastLineValue(rawMessage, PREFERENCE_MARKER),
+    modality: lastLineValue(rawMessage, MODALITY_MARKER),
     schedulingRequested: [...rawMessage.matchAll(SCHEDULING_REQUEST_MARKER)].length > 0,
     handoffRequested: cleanedMessage.includes(HANDOFF_MARKER),
     cleanedMessage,
