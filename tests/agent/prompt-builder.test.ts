@@ -279,6 +279,19 @@ describe('buildDynamicSystemPrompt — seções opcionais e regras clínicas', (
     expect(prompt).toContain('R: Sim.')
   })
 
+  it('deve limitar cada resposta do FAQ ao tema da pergunta dela', () => {
+    const prompt = build({ faq: [{ question: 'Trabalha com emagrecimento?', answer: 'Sim! A consulta já inclui bioimpedância.' }] })
+    const faqSection = prompt.slice(prompt.indexOf('## Perguntas frequentes'))
+    expect(faqSection).toContain('Cada resposta vale só para o tema da pergunta dela')
+    expect(build({ faq: [] })).not.toContain('Cada resposta vale só para o tema')
+  })
+
+  it('só deixa dizer que algo está incluído na consulta quando cadastrado para o que o paciente quer', () => {
+    for (const faq of [[], [{ question: 'Aceita Unimed?', answer: 'Sim.' }]]) {
+      expect(build({ faq })).toContain('Só diga que algo está incluído na consulta se')
+    }
+  })
+
   it('deve manter as regras clínicas absolutas em qualquer configuração', () => {
     const prompt = build()
     expect(prompt).toContain('NUNCA diagnostique')

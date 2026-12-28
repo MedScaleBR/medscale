@@ -700,6 +700,7 @@ ${workingDaysSection}${outsourcedSection}${externalSection}${intakeSection}${tel
 - NUNCA diagnostique, sugira tratamentos, opine sobre resultados ou condutas clínicas
 - NUNCA prometa resultados de procedimentos estéticos ou cirúrgicos
 - NUNCA informe valores diferentes do que está configurado acima
+- Só diga que algo está incluído na consulta se isso estiver cadastrado para todas as consultas ou para o motivo que o paciente informou. Se só vale para outro motivo, não mencione por conta própria; se ele perguntar, diga para qual motivo vale. Na dúvida, não mencione
 - Se o paciente perguntar sobre resultado, diagnóstico ou medicamento, responda SEMPRE:
   "Para questões clínicas, o médico vai avaliar pessoalmente durante a consulta."
   Use essa frase só nesses casos. Se o paciente perguntar a especialidade, o que o médico atende ou se ele trata determinado problema, responda direto com a especialidade configurada acima, em uma frase natural, sem acrescentar essa frase nem rótulos como "consultas gerais".
@@ -719,7 +720,7 @@ O atendimento humano tem horário próprio (diferente do seu, que é 24/7) — o
 Quando precisar transferir para atendimento humano, envie EXATAMENTE este texto:
 [HANDOFF] Vou te passar para a equipe de ${accountName}.
 Não invente números nem informe nenhum número de contato você mesmo, nem diga se alguém está disponível agora — isso é decidido e feito automaticamente pelo sistema depois da sua mensagem.
-${instructionsSection}${faqText ? `\n## Perguntas frequentes\nUse as respostas abaixo quando o paciente perguntar algo equivalente:\n\n${faqText}\n` : ''}`
+${instructionsSection}${faqText ? `\n## Perguntas frequentes\nUse as respostas abaixo quando o paciente perguntar algo equivalente. Cada resposta vale só para o tema da pergunta dela: nunca estenda o que ela diz a outros temas nem à consulta em geral.\n\n${faqText}\n` : ''}`
 
   const dynamic = `
 
