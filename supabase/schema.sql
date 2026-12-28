@@ -252,6 +252,7 @@ create table public.profiles (
   avatar_url        text,
   phone             text,
   crm               text,                             -- registro médico pessoal
+  rqe               text,                             -- registro de especialista; aceita mais de um ("12345 / 67890")
   crm_uf            text check (crm_uf is null or crm_uf ~ '^[A-Z]{2}$'), -- UF do conselho (TISS)
   cbo_code          text,                             -- CBO-S do profissional (TISS)
   specialty         text,
