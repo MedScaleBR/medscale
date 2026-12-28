@@ -418,6 +418,7 @@ export interface Database {
           avatar_url: string | null
           phone: string | null
           crm: string | null
+          rqe: string | null
           crm_uf: string | null
           cbo_code: string | null
           specialty: string | null

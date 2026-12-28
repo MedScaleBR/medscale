@@ -22,6 +22,7 @@ interface SettingsClientProps {
     full_name: string
     specialty: string | null
     crm: string | null
+    rqe: string | null
     crm_uf: string | null
     cbo_code: string | null
     phone: string | null
@@ -76,6 +77,7 @@ export function SettingsClient({
     full_name: initialProfile.full_name ?? '',
     specialty: initialProfile.specialty ?? '',
     crm: initialProfile.crm ?? '',
+    rqe: initialProfile.rqe ?? '',
     phone: initialProfile.phone ?? '',
     crm_uf: initialProfile.crm_uf ?? '',
     cbo_code: initialProfile.cbo_code ?? '',
@@ -128,6 +130,16 @@ export function SettingsClient({
           <div>
             <Label htmlFor="crm">CRM</Label>
             <Input id="crm" value={form.crm} onChange={(e) => setForm((f) => ({ ...f, crm: e.target.value }))} />
+          </div>
+          <div>
+            <Label htmlFor="rqe">RQE (opcional)</Label>
+            <Input
+              id="rqe"
+              maxLength={60}
+              placeholder="Ex.: 12345 / 67890"
+              value={form.rqe}
+              onChange={(e) => setForm((f) => ({ ...f, rqe: e.target.value }))}
+            />
           </div>
           <div>
             <Label htmlFor="phone">Telefone de contato</Label>
