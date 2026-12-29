@@ -12,7 +12,6 @@ import { TZDate } from '@date-fns/tz'
 const TZ = 'America/Sao_Paulo'
 const DAYS_AHEAD = 3
 const NOTIFY_COOLDOWN_HOURS = 24 // não reavisa a mesma entrada antes disso
-const SLOT_DURATION_MIN = 30
 
 // Disparado pelo Supabase pg_cron (ver supabase/cron.sql) uma vez por hora, 15min
 // após o ponto.
@@ -131,7 +130,7 @@ export async function POST(req: NextRequest) {
 
       if (entry.desired_time) {
         const at = new TZDate(`${entry.desired_date}T${entry.desired_time.slice(0, 5)}-03:00`, TZ)
-        const ok = await isSlotAvailable(entry.workspace_id, at, SLOT_DURATION_MIN)
+        const ok = await isSlotAvailable(entry.workspace_id, at)
         slot = ok ? formatBotSlot(entry.desired_date, entry.desired_time, []) : null
       } else {
         const day = new TZDate(`${entry.desired_date}T12:00:00`, TZ)

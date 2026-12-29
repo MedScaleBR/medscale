@@ -18,7 +18,7 @@ vi.mock('@/lib/whatsapp/send', async () => {
 vi.mock('@/lib/crypto', () => ({ decryptToken: (t: string) => `decrypted:${t}`, encryptToken: (t: string) => t }))
 vi.mock('@/lib/google/availability', async () => {
   const h = await import('../helpers/agent-harness')
-  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getFreeSlotsByDayForBot: h.getFreeSlotsByDayForBot, isSlotAvailable: h.isSlotAvailable }
+  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getBotAvailability: h.getBotAvailability, findFreeSlot: h.findFreeSlot }
 })
 vi.mock('@/lib/google/auth', async () => {
   const h = await import('../helpers/agent-harness')
@@ -223,7 +223,7 @@ describe('processIncomingMessage — ações disparadas pelos marcadores', () =>
     await processIncomingMessage(PARAMS)
 
     expect(supabase.callsTo('appointments', 'insert')).toHaveLength(0)
-    expect(lastSentMessage()).toContain('acabou de ficar indisponível')
+    expect(lastSentMessage()).toContain('acabou de ser ocupado')
   })
 
   it('deve atualizar o nome do paciente quando NOME_PACIENTE aparece na resposta', async () => {

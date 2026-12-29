@@ -1,3 +1,4 @@
+import { claimsNewBooking, UNREGISTERED_BOOKING_MESSAGE } from '@/lib/bot/booking-claim'
 import { isHandoffAvailableNow as realIsHandoffAvailableNow, detectHandoffIntent } from '@/lib/bot/handoff-rules'
 import { parseMarkers, type ParsedMarkers } from '@/lib/bot/parse-markers'
 import {
@@ -46,7 +47,7 @@ import { NO_PRIVATE_MESSAGE } from '@/lib/bot/prompt-builder'
 // não bate no banco — comparadas literalmente contra a última mensagem do
 // bot pra detectar quando a mesma falha se repete (disjuntor de loop).
 export const BOOKING_FAILED_MESSAGE =
-  'Poxa, esse horário acabou de ficar indisponível. Pode escolher outro horário entre os que te passei, por favor?'
+  'Poxa, esse horário acabou de ser ocupado. Quer que eu veja o próximo disponível?'
 export const UNIT_REQUIRED_MESSAGE =
   'Só preciso confirmar: em qual unidade você prefere ser atendido?'
 // Unidade ProDoctor: o ProDoctor recusou ou falhou — a Clara não confirma e a equipe assume.
@@ -114,6 +115,7 @@ export type BlockReason =
   | 'modality_required'
   | 'outsourced_missing_data'
   | 'discount_not_configured'
+  | 'booking_not_registered'
 
 export type IgnoreReason = 'external_unit' | 'internal_unit' | 'invalid_value' | 'no_unit' | 'module_disabled' | 'closed_day' | 'booking_not_open'
 
@@ -725,7 +727,7 @@ export async function planEffects(
       `hasPhoneId=${Boolean(botConfig.phoneNumberId)} hasToken=${Boolean(botConfig.metaToken)} canAttempt=${Boolean(canAttemptHandoff)}`
   )
 
-  const fixed = externalBookingBlocked
+  const fixedBeforeGuard = externalBookingBlocked
     ? EXTERNAL_BOOKING_BLOCKED_MESSAGE
     : closedDay
       ? closedDayMessage(closedDay.unitName, closedDay.days, closedDay.unit, saoPauloDate(ctx.now), closedDay.date)
@@ -746,6 +748,24 @@ export async function planEffects(
         : intakeMissing
           ? intakeMissingMessage(intakeMissing, intakeMissingUnitId ? coverageFor(ctx, intakeMissingUnitId) : undefined)
           : null
+
+  // Trava do "agendado": a Clara disse que marcou, mas nada foi registrado nem
+  // pedido à clínica. Qualquer outra mensagem fixa e o desconto têm precedência.
+  const hasBookingEffect = effects.some((e) => e.kind === 'book' || e.kind === 'outsourced_request')
+  const unregisteredBooking =
+    fixedBeforeGuard === null &&
+    outsourcedMissing === null &&
+    !discountFlagged &&
+    !externalRequest &&
+    !hasBookingEffect &&
+    claimsNewBooking(markers.messageForPatient, ctx.upcomingAppointments)
+  if (unregisteredBooking) {
+    console.warn(`[security] booking_not_registered conversation=${conversationLabel}`)
+    effects.push({ kind: 'blocked', reason: 'booking_not_registered' })
+  }
+  // Com handoff a frase some e só a transição de handoff vai ao paciente.
+  const dropMessage = unregisteredBooking && canAttemptHandoff
+  const fixed = unregisteredBooking && !canAttemptHandoff ? UNREGISTERED_BOOKING_MESSAGE : fixedBeforeGuard
 
   // Solicitação: dentro do horário de handoff a conversa vai para a equipe;
   // fora, fica pendente e a Clara segue disponível.
@@ -770,7 +790,7 @@ export async function planEffects(
     fixed,
     outsourcedMissing,
     discountFlagged,
-    messageForPatient: markers.messageForPatient,
+    messageForPatient: dropMessage ? '' : markers.messageForPatient,
     bookingModality,
     externalRequest: externalPlan ? { unitName: externalPlan.unitName, inHours: externalPlan.inHours } : null,
     outOfHoursAppend,

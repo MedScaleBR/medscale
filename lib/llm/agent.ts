@@ -3,7 +3,7 @@ import { createAdminClient } from '@/lib/supabase/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { sendWhatsAppMessage } from '@/lib/whatsapp/send'
 import { decryptToken } from '@/lib/crypto'
-import { isSlotAvailable } from '@/lib/google/availability'
+import { findFreeSlot } from '@/lib/google/availability'
 import { calendarTypeText, resolveBotAppointmentType } from '@/lib/appointment-type'
 import { isGoogleConnected } from '@/lib/google/auth'
 import { cancelEvent, createEvent, deleteEvent } from '@/lib/google/calendar'
@@ -614,7 +614,7 @@ interface ApplyIo {
 }
 
 // Etapa 4 (só produção): grava, agenda, cancela, transfere e envia. O horário
-// é revalidado aqui (isSlotAvailable ou, na unidade ProDoctor, o próprio
+// é revalidado aqui (findFreeSlot ou, na unidade ProDoctor, o próprio
 // ProDoctor), logo antes de gravar a consulta. O simulador nunca chega aqui:
 // marcar/desmarcar no ProDoctor só acontece nesta etapa.
 async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
@@ -671,7 +671,10 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
         const scheduledAt = new Date(effect.start)
         // O plano só pede à clínica com paciente, nome e nascimento conhecidos.
         if (!patient?.full_name || !patient.birth_date) break
-        if (!(await isSlotAvailable(effect.workspace_id, scheduledAt, effect.duration_min).catch(() => true))) {
+        // Re-checa o horário e usa a duração configurada na unidade; se a checagem
+        // falha, segue com a duração do plano.
+        const free = await findFreeSlot(effect.workspace_id, scheduledAt).catch(() => ({ durationMin: effect.duration_min }))
+        if (!free) {
           console.warn(`Slot ${plan.markers.confirmedSlot} não está mais disponível (unidade ${effect.workspace_id}) — solicitação não enviada.`)
           outcome.bookingFailed = true
           break
@@ -685,7 +688,7 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
           patientPhone,
           conversationId,
           scheduledAt,
-          durationMin: effect.duration_min,
+          durationMin: free.durationMin,
           insurer: effect.insurer,
           procedure: effect.procedure,
           replacingAppointmentId: effect.replacing_appointment_id,
@@ -985,17 +988,19 @@ async function bookAppointmentIn(
   const patient = plan.patient
   const bookingUnitId = effect.workspace_id
   const scheduledAt = new Date(effect.start)
-  const durationMin = effect.duration_min
+  let durationMin = effect.duration_min
   const resolvedProcedure = effect.procedure
   const selectedInsurer = effect.insurer
   const snapshotPrice = resolvedProcedure?.price ?? null
 
   if (!prodoctorUnit) {
-    const stillAvailable = await isSlotAvailable(bookingUnitId, scheduledAt, durationMin).catch(() => true)
-    if (!stillAvailable) {
+    // Duração configurada na unidade; se a checagem falha, mantém a do plano.
+    const free = await findFreeSlot(bookingUnitId, scheduledAt).catch(() => ({ durationMin }))
+    if (!free) {
       console.warn(`Slot ${plan.markers.confirmedSlot} não está mais disponível (unidade ${bookingUnitId}) — agendamento não criado.`)
       return 'slot_taken'
     }
+    durationMin = free.durationMin
   }
 
   // Primeira consulta ou retorno pelo histórico; sem certeza, fica vazio.
