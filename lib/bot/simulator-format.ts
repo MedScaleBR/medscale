@@ -72,6 +72,8 @@ export function describeEffect(effect: AgentEffect): string {
         : 'Cancelaria a consulta indicada pela Clara'
     case 'waitlist':
       return `Colocaria o paciente na lista de espera de ${effect.unit_name} para ${formatBirth(effect.date)}${effect.time ? ` às ${effect.time}` : ''}`
+    case 'reminder_opt_out':
+      return 'Registraria que o paciente não quer receber lembretes de retorno'
     case 'handoff':
       return effect.summary
         ? `Transferiria para a equipe (agenda externa) com este resumo:\n${formatExternalRequestLines(effect.summary, effect.unit_name).join('\n')}`
@@ -105,7 +107,7 @@ export function describeEffect(effect: AgentEffect): string {
         internal_unit: 'em unidade com agenda na MedScale',
         invalid_value: 'valor inválido',
         no_unit: 'sem unidade definida',
-        module_disabled: 'módulo de lista de espera desligado',
+        module_disabled: 'módulo desligado',
       }
       return `Marcador ignorado: ${effect.marker} (${why[effect.reason] ?? effect.reason})`
     }

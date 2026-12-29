@@ -31,8 +31,8 @@ describe('countToggleableModules', () => {
     expect(countToggleableModules(null)).toBe(0)
   })
 
-  it('conta todos os 10 quando a account tem tudo', () => {
-    expect(countToggleableModules(TOGGLEABLE_MODULES.map((m) => m.slug))).toBe(10)
+  it('conta todos os 11 quando a account tem tudo', () => {
+    expect(countToggleableModules(TOGGLEABLE_MODULES.map((m) => m.slug))).toBe(11)
   })
 })
 
@@ -65,7 +65,7 @@ describe('buildAccountRows', () => {
     expect(rows[0]).toMatchObject({
       id: 'acc1',
       modulesOn: 1,
-      modulesTotal: 10,
+      modulesTotal: 11,
       members: 2,
       openTasks: 3,
       overdueTasks: 1,

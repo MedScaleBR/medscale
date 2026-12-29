@@ -1,8 +1,9 @@
 import { graphFetch, MetaApiError } from './graph'
+import { RETURN_BOOK_BUTTON, RETURN_OPT_OUT_BUTTON, RETURN_TEMPLATE_BODY } from '@/lib/returns/template'
 
 // Templates que o app envia fora da janela de 24h (lib/whatsapp/send.ts).
-// Template é por WABA: cada clínica que conecta o próprio número precisa dos
-// três no WABA dela, senão o lembrete e o aviso de vaga falham em silêncio.
+// Template é por WABA: cada clínica que conecta o próprio número precisa de
+// todos no WABA dela, senão os lembretes e o aviso de vaga falham em silêncio.
 // Nome, idioma e ordem das variáveis têm de bater com o que send.ts manda.
 
 export interface WhatsAppTemplateSpec {
@@ -11,14 +12,14 @@ export interface WhatsAppTemplateSpec {
   category: 'UTILITY' | 'MARKETING'
   body: string
   example: string[]
-  quickReply?: string
+  quickReplies?: string[]
 }
 
 export const WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
   {
     // {{1}} nome, {{2}} data, {{3}} horário, {{4}} endereço
     name: 'appointment_reminder_2',
-    quickReply: 'Confirmar consulta',
+    quickReplies: ['Confirmar consulta'],
     language: 'pt_BR',
     category: 'UTILITY',
     body:
@@ -46,6 +47,19 @@ export const WHATSAPP_TEMPLATES: WhatsAppTemplateSpec[] = [
       'Olá, {{1}}! Boa notícia: abriu a vaga que você queria na {{2}}: {{3}}.\n' +
       'Quer que a gente reserve pra você? É só responder esta mensagem.',
     example: ['Maria', 'Clínica Centro', 'quarta-feira, 16/09 às 15:00'],
+  },
+  {
+    // {{1}} clínica, {{2}} primeiro nome, {{3}} mês e ano do retorno.
+    // MARKETING de propósito: a Meta trata chamada para ação a quem já é cliente
+    // como marketing "even if requested by users", e insistir em UTILITY pode
+    // reclassificar todos os templates UTILITY da WABA (inclusive o lembrete).
+    // developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-categorization
+    name: 'return_reminder',
+    quickReplies: [RETURN_BOOK_BUTTON, RETURN_OPT_OUT_BUTTON],
+    language: 'pt_BR',
+    category: 'MARKETING',
+    body: RETURN_TEMPLATE_BODY,
+    example: ['Clínica Centro', 'Maria', 'abril de 2027'],
   },
 ]
 
@@ -94,7 +108,9 @@ export async function ensureWhatsAppTemplates(
           category: t.category,
           components: [
             { type: 'BODY', text: t.body, example: { body_text: [t.example] } },
-            ...(t.quickReply ? [{ type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: t.quickReply }] }] : []),
+            ...(t.quickReplies
+              ? [{ type: 'BUTTONS', buttons: t.quickReplies.map((text) => ({ type: 'QUICK_REPLY', text })) }]
+              : []),
           ],
         },
       })

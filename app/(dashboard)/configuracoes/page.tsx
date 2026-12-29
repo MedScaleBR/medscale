@@ -90,6 +90,7 @@ export default async function ConfiguracoesPage({
           full_name: profile?.full_name ?? '',
           specialty: profile?.specialty ?? null,
           crm: profile?.crm ?? null,
+          rqe: profile?.rqe ?? null,
           phone: profile?.phone ?? null,
           crm_uf: profile?.crm_uf ?? null,
           cbo_code: profile?.cbo_code ?? null,
