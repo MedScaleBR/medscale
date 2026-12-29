@@ -14,7 +14,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import { Plus, Star, Trash2 } from 'lucide-react'
-import { lookupCep, maskCep } from '@/lib/cep'
+import { applyCep, CEP_ADDRESS_HINT, lookupCep, maskCep } from '@/lib/cep'
 import { friendlyErrorMessage } from '@/lib/friendly-errors'
 import type { Database } from '@/types/database'
 
@@ -49,6 +49,8 @@ export function WorkspacesClient({
   const [saving, setSaving] = useState(false)
   const [cepLoading, setCepLoading] = useState(false)
   const [cepError, setCepError] = useState(false)
+  // Rua que o CEP trouxe: enquanto o endereço for só ela, falta o número.
+  const [cepAddress, setCepAddress] = useState('')
   const [toDelete, setToDelete] = useState<WorkspaceRow | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState<string | null>(null)
@@ -97,7 +99,8 @@ export function WorkspacesClient({
       setCepError(true)
       return
     }
-    setForm((f) => ({ ...f, address: found.address, city: found.city || f.city, state: found.state || f.state }))
+    setForm((f) => applyCep(f, found))
+    setCepAddress(found.address)
   }
 
   const handleCreate = async () => {
@@ -244,6 +247,9 @@ export function WorkspacesClient({
             <div>
               <Label htmlFor="address">Endereço</Label>
               <Input id="address" value={form.address} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} />
+              {cepAddress && form.address === cepAddress && (
+                <p className="mt-1 text-xs text-amber-600">{CEP_ADDRESS_HINT}</p>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
