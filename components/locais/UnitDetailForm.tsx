@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { lookupCep, maskCep } from '@/lib/cep'
+import { applyCep, CEP_ADDRESS_HINT, lookupCep, maskCep } from '@/lib/cep'
 import { friendlyErrorMessage } from '@/lib/friendly-errors'
 import { parseOutsourcedFields } from '@/lib/outsourced/config'
 import { formatBrazilianPhone } from '@/lib/phone'
@@ -55,6 +55,8 @@ export function UnitDetailForm({
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [cepError, setCepError] = useState(false)
+  // Rua que o CEP trouxe: enquanto o endereço for só ela, falta o número.
+  const [cepAddress, setCepAddress] = useState('')
 
   const setField = (key: keyof UnitForm, value: string) => setForm((f) => ({ ...f, [key]: value }))
 
@@ -68,7 +70,8 @@ export function UnitDetailForm({
       setCepError(true)
       return
     }
-    setForm((f) => ({ ...f, address: found.address, city: found.city || f.city, state: found.state || f.state }))
+    setForm((f) => applyCep(f, found))
+    setCepAddress(found.address)
   }
 
   const save = async () => {
@@ -138,6 +141,9 @@ export function UnitDetailForm({
                 placeholder="Ex: Rua Exemplo, 123 - Sala 45, Bairro"
                 className="mt-1"
               />
+              {cepAddress && form.address === cepAddress && (
+                <p className="mt-1 text-xs text-amber-600">{CEP_ADDRESS_HINT}</p>
+              )}
             </div>
           </div>
           <div className="grid grid-cols-[1fr_6rem] gap-4">
