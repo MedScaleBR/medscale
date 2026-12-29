@@ -2085,12 +2085,12 @@ create policy "appointments: workspace members" on public.appointments
 create policy "conversations: workspace members" on public.conversations
   for all
   using (
-    workspace_id = any(public.my_workspace_ids())
-    or (workspace_id is null and account_id = any(public.my_account_ids()))
+    workspace_id = any((select public.my_workspace_ids())::uuid[])
+    or (workspace_id is null and account_id = any((select public.my_account_ids())::uuid[]))
   )
   with check (
-    (workspace_id = any(public.my_workspace_ids()) and account_id = any(public.my_account_ids()))
-    or (workspace_id is null and account_id = any(public.my_account_ids()))
+    (workspace_id = any((select public.my_workspace_ids())::uuid[]) and account_id = any((select public.my_account_ids())::uuid[]))
+    or (workspace_id is null and account_id = any((select public.my_account_ids())::uuid[]))
   );
 
 create policy "messages: via conversation" on public.messages
@@ -2099,8 +2099,8 @@ create policy "messages: via conversation" on public.messages
       select 1 from public.conversations c
       where c.id = conversation_id
         and (
-          c.workspace_id = any(public.my_workspace_ids())
-          or (c.workspace_id is null and c.account_id = any(public.my_account_ids()))
+          c.workspace_id = any((select public.my_workspace_ids())::uuid[])
+          or (c.workspace_id is null and c.account_id = any((select public.my_account_ids())::uuid[]))
         )
     )
   );
@@ -3355,8 +3355,8 @@ create policy "conversation_attachments: workspace members read" on public.conve
       select 1 from public.conversations c
        where c.id = conversation_id
          and (
-           c.workspace_id = any(public.my_workspace_ids())
-           or (c.workspace_id is null and c.account_id = any(public.my_account_ids()))
+           c.workspace_id = any((select public.my_workspace_ids())::uuid[])
+           or (c.workspace_id is null and c.account_id = any((select public.my_account_ids())::uuid[]))
          )
     )
   );

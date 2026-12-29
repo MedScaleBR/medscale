@@ -22,14 +22,34 @@ export async function loadInboxConversations(
   // Conversas de todas as unidades da account, inclusive as que ainda não têm
   // unidade (a Clara só grava quando o paciente confirma). A RLS já limita às
   // unidades que o usuário pode acessar.
-  let query = supabase
+  //
+  // Primeiro só os ids: com as mensagens embutidas, o Postgres monta as mensagens
+  // de todas as conversas da account antes de aplicar o limite, e uma account
+  // grande estoura o statement_timeout.
+  let ids = opts.ids
+  if (!ids) {
+    const { data: recent, error: recentError } = await supabase
+      .from('conversations')
+      .select('id')
+      .eq('account_id', accountId)
+      .order('started_at', { ascending: false })
+      .limit(INBOX_PAGE_SIZE)
+    if (recentError) throw new Error(`Falha ao listar as conversas: ${recentError.message}`)
+    ids = (recent ?? []).map((c) => c.id)
+    if (ids.length === 0) return []
+  }
+
+  // Erro aqui não pode virar lista vazia: a clínica acharia que não há conversas.
+  const { data: conversations, error: conversationsError } = await supabase
     .from('conversations')
     .select(
       'id, workspace_id, patient_phone, patient_id, status, bot_paused, archived_at, started_at, workspaces(name), patients(id, full_name, tags, notes), messages(id, role, content, sent_at)'
     )
     .eq('account_id', accountId)
-  if (opts.ids) query = query.in('id', opts.ids)
-  const { data: conversations } = await query.order('started_at', { ascending: false }).limit(INBOX_PAGE_SIZE)
+    .in('id', ids)
+    .order('started_at', { ascending: false })
+    .limit(INBOX_PAGE_SIZE)
+  if (conversationsError) throw new Error(`Falha ao carregar as conversas: ${conversationsError.message}`)
 
   // Última/próxima consulta da barra de contexto: o vínculo é o telefone, não
   // patient_id — conversa de paciente ainda não cadastrado só tem o número.
