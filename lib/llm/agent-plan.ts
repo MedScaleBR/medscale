@@ -24,7 +24,14 @@ import {
 import { missingOutsourcedFields, type OutsourcedMissingField } from '@/lib/outsourced/config'
 import { missingDataMessage, requestedMessage } from '@/lib/outsourced/messages'
 import { coverageFor, isExternalUnit, type AgentContext, type AgentPatient } from '@/lib/llm/agent-context'
-import type { ExternalRequestSummary, HandoffTriggerReason } from '@/types/database'
+import type { AppointmentModality, ExternalRequestSummary, HandoffTriggerReason } from '@/types/database'
+import { parseModality } from '@/lib/appointment-modality'
+import {
+  confirmationWithModality,
+  MODALITY_REQUIRED_MESSAGE,
+  saidEmail,
+  teleconsultaUnconfirmedMessage,
+} from '@/lib/bot/teleconsulta'
 import { attendsOn, bookingNotOpenMessage, closedDayMessage, isBookingOpen, type UnitWorkingDays } from '@/lib/bot/working-days'
 import { NO_PRIVATE_MESSAGE } from '@/lib/bot/prompt-builder'
 
@@ -105,6 +112,7 @@ export type BlockReason =
   | 'insurance_unclear'
   | 'insurance_not_accepted'
   | 'unit_required'
+  | 'modality_required'
   | 'outsourced_missing_data'
   | 'discount_not_configured'
   | 'booking_not_registered'
@@ -124,6 +132,8 @@ export type AgentEffect =
       procedure: Procedure | null
       insurer: Insurer | null
       reason: string | null
+      /** Só na unidade que atende teleconsulta. */
+      modality?: AppointmentModality
     }
   | {
       kind: 'outsourced_request'
@@ -138,6 +148,7 @@ export type AgentEffect =
     }
   | { kind: 'cancel'; appointment_id: string; after_outsourced_request: boolean }
   | { kind: 'waitlist'; workspace_id: string; unit_name: string; date: string; time: string | null }
+  | { kind: 'reminder_opt_out' }
   | {
       kind: 'handoff'
       reason: HandoffTriggerReason
@@ -160,10 +171,14 @@ export interface MessagePlan {
   outsourcedMissing: string | null
   discountFlagged: boolean
   messageForPatient: string
+  /** Consulta marcada nesta resposta, na unidade que atende teleconsulta. */
+  bookingModality?: { modality: AppointmentModality; start: string } | null
   externalRequest: { unitName: string; inHours: boolean } | null
   /** Handoff pedido fora do horário: a mensagem de fora do horário vai junto. */
   outOfHoursAppend: string | null
   realHandoff: boolean
+  /** A resposta só trata do pedido para não receber lembretes. */
+  optOutOnly?: boolean
   lastAssistantContent: string | undefined
 }
 
@@ -174,8 +189,12 @@ export interface ApplyOutcome {
   prodoctorFailed: boolean
   /** Unidade ProDoctor: o cancelamento (sem remarcação) não foi feito lá e a equipe foi avisada. */
   prodoctorCancelFailed: boolean
+  /** Marcada no ProDoctor, mas sem a confirmação de que é teleconsulta; a equipe foi avisada. */
+  teleconsultaUnconfirmed?: boolean
   outsourcedMessage: string | null
   cancellationFailed: boolean
+  /** O pedido para não receber lembretes não foi gravado. */
+  reminderOptOutFailed?: boolean
 }
 
 export interface ExternalRequestPlan {
@@ -216,6 +235,9 @@ export interface PlanProbes {
 
 const DEFAULT_PROBES: PlanProbes = { isHandoffAvailableNow: realIsHandoffAvailableNow }
 
+const OPT_OUT_FAILED_MESSAGE =
+  'Não consegui registrar agora o seu pedido para não receber lembretes. Pode me mandar de novo daqui a alguns minutos?'
+
 export function resolveFinalMessage(m: MessagePlan, outcome: ApplyOutcome): string {
   let message: string
   if (m.fixed !== null) message = m.fixed
@@ -227,6 +249,8 @@ export function resolveFinalMessage(m: MessagePlan, outcome: ApplyOutcome): stri
   // Vazia de propósito: o paciente recebe só a mensagem genérica de transição
   // que o executeHandoff envia. Nada indica que houve detecção.
   else if (m.discountFlagged) message = ''
+  else if (m.bookingModality && outcome.teleconsultaUnconfirmed) message = teleconsultaUnconfirmedMessage(m.bookingModality.start)
+  else if (m.bookingModality) message = confirmationWithModality(m.messageForPatient, m.bookingModality.modality, m.bookingModality.start)
   else message = m.messageForPatient
 
   // Solicitação válida: mensagem fixa (o Claude não promete horário).
@@ -234,6 +258,10 @@ export function resolveFinalMessage(m: MessagePlan, outcome: ApplyOutcome): stri
     message = m.externalRequest.inHours
       ? externalRequestInHoursMessage(m.externalRequest.unitName)
       : externalRequestOutOfHoursMessage(m.externalRequest.unitName)
+  }
+  if (outcome.reminderOptOutFailed) {
+    // Pedido sozinho: a confirmação do Claude seria falsa, então sai.
+    message = m.optOutOnly || !message ? OPT_OUT_FAILED_MESSAGE : `${message}\n\n${OPT_OUT_FAILED_MESSAGE}`
   }
   if (m.outOfHoursAppend) {
     message = message ? `${message}\n\n${m.outOfHoursAppend}` : m.outOfHoursAppend
@@ -307,7 +335,7 @@ export async function planEffects(
   // Dados da coleta por unidade (workspaces.intake_fields). Só guarda o que
   // alguma unidade da account pede — CPF nunca é guardado sem unidade com 'cpf'.
   // Motivo e preferência valem só para esta resposta.
-  const intake = { cardNumber: null as string | null, cpf: null as string | null, email: null as string | null, reason: null as string | null, preference: null as string | null }
+  const intake = { cardNumber: null as string | null, cpf: null as string | null, email: null as string | null, emailNow: false, reason: null as string | null, preference: null as string | null }
   if (ctx.collectedFieldsAnywhere.size > 0 && patient) {
     const parse = (field: IntakeField, marker: string, rawValue: string | null, fn: (v: string) => string | null) => {
       if (!ctx.collectedFieldsAnywhere.has(field) || !rawValue) return null
@@ -337,6 +365,7 @@ export async function planEffects(
     intake.cardNumber = card ?? stored?.insurance_card_number ?? null
     intake.cpf = cpf ?? stored?.cpf ?? null
     intake.email = email ?? stored?.email ?? null
+    intake.emailNow = email !== null
     intake.reason = reason
     intake.preference = preference
   }
@@ -353,6 +382,8 @@ export async function planEffects(
   const handoffNotifyIds = conversationUnitId ? [conversationUnitId] : units.map((u) => u.id)
 
   let unitRequired = false
+  let modalityRequired = false
+  let bookingModality: MessagePlan['bookingModality'] = null
   let outsourcedMissing: string | null = null
   let outsourcedPlanned: { start: Date; unitName: string } | null = null
   // Coleta por unidade: dados que faltam antes de agendar (unidade 'internal')
@@ -472,7 +503,23 @@ export async function planEffects(
             })
           : []
 
-      if (bookingMissing.length > 0) {
+      // Unidade que atende teleconsulta: a modalidade é obrigatória, e a
+      // teleconsulta exige o e-mail dito nesta conversa — o guardado pode ser de
+      // outra pessoa do mesmo telefone, e o link iria para ela.
+      const asksModality = Boolean(bookingUnit?.prodoctorEnabled && bookingUnit.teleconsultaEnabled)
+      const modality = asksModality ? parseModality(markers.modality) : null
+      if (
+        modality === 'teleconsulta' &&
+        !bookingMissing.includes('email') &&
+        !(intake.email && (intake.emailNow || saidEmail(intake.email, ctx.history)))
+      ) {
+        bookingMissing.push('email')
+      }
+
+      if (asksModality && !modality) {
+        modalityRequired = true
+        effects.push({ kind: 'blocked', reason: 'modality_required', workspace_id: bookingUnitId })
+      } else if (bookingMissing.length > 0) {
         console.warn(`[intake] missing_fields=${bookingMissing.join(',')} trigger_reason=booking workspace=${bookingUnitId}`)
         intakeMissing = bookingMissing
         intakeMissingUnitId = bookingUnitId
@@ -511,7 +558,9 @@ export async function planEffects(
           procedure: resolvedProcedure,
           insurer: selectedInsurer,
           reason: intake.reason && bookingIntakeFields.includes('reason') ? intake.reason : null,
+          ...(modality ? { modality } : {}),
         })
+        if (modality) bookingModality = { modality, start: confirmedDate.toISOString() }
       }
     }
   }
@@ -527,6 +576,7 @@ export async function planEffects(
     !externalBookingBlocked &&
     closedDay === null &&
     bookingNotOpen === null &&
+    !modalityRequired &&
     intakeMissing === null
   ) {
     effects.push({
@@ -563,6 +613,14 @@ export async function planEffects(
         time: markers.waitlistDesired.time,
       })
     }
+  }
+
+  if (markers.reminderOptOut) {
+    effects.push(
+      ctx.returnRemindersEnabled
+        ? { kind: 'reminder_opt_out' }
+        : { kind: 'ignored_marker', marker: 'NAO_RECEBER_LEMBRETES', reason: 'module_disabled' }
+    )
   }
 
   // Solicitação de agendamento (unidade com agenda externa). Só vale numa
@@ -685,6 +743,8 @@ export async function planEffects(
         : 'Antes de confirmar o agendamento, pode confirmar qual é o seu convênio? A equipe pode ajudar a verificar o atendimento.'
       : unitRequired || externalRequestUnitRequired
         ? UNIT_REQUIRED_MESSAGE
+      : modalityRequired
+        ? MODALITY_REQUIRED_MESSAGE
         : intakeMissing
           ? intakeMissingMessage(intakeMissing, intakeMissingUnitId ? coverageFor(ctx, intakeMissingUnitId) : undefined)
           : null
@@ -731,9 +791,11 @@ export async function planEffects(
     outsourcedMissing,
     discountFlagged,
     messageForPatient: dropMessage ? '' : markers.messageForPatient,
+    bookingModality,
     externalRequest: externalPlan ? { unitName: externalPlan.unitName, inHours: externalPlan.inHours } : null,
     outOfHoursAppend,
     realHandoff,
+    optOutOnly: effects.length > 0 && effects.every((e) => e.kind === 'reminder_opt_out'),
     lastAssistantContent,
   }
 

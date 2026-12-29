@@ -105,9 +105,14 @@ describe('validateSOAPRecord — contrato do prontuário SOAP', () => {
     expect(() => validateSOAPRecord(semQueixa)).toThrow(/queixa_principal/)
   })
 
-  it('deve lançar quando a hipótese diagnóstica vem null', () => {
-    const semHipotese = { ...MINIMAL, soap: { ...MINIMAL.soap, A: { ...MINIMAL.soap.A, hipotese_diagnostica: null } } }
-    expect(() => validateSOAPRecord(semHipotese)).toThrow(/hipotese_diagnostica/)
+  it.each([null, undefined, '', '   '])('deve aceitar hipótese diagnóstica não dita (%j) como campo vazio', (valor) => {
+    const semHipotese = { ...MINIMAL, soap: { ...MINIMAL.soap, A: { ...MINIMAL.soap.A, hipotese_diagnostica: valor } } }
+    expect(validateSOAPRecord(semHipotese).soap.A.hipotese_diagnostica).toBe('')
+  })
+
+  it('deve lançar quando a hipótese diagnóstica não é texto', () => {
+    const errada = { ...MINIMAL, soap: { ...MINIMAL.soap, A: { ...MINIMAL.soap.A, hipotese_diagnostica: ['Cefaleia'] } } }
+    expect(() => validateSOAPRecord(errada)).toThrow(/hipotese_diagnostica/)
   })
 
   it('deve lançar quando um campo obrigatório vem como string vazia', () => {
@@ -179,6 +184,16 @@ describe('generateSOAP — chamada ao Claude', () => {
   it('aceita JSON precedido de uma frase curta', async () => {
     claudeReturnsRaw('Aqui está o prontuário:\n\n' + JSON.stringify(MINIMAL) + '\n\nQualquer ajuste, avise.')
     await expect(generateSOAP('Transcrição qualquer.', SOAP_CTX)).resolves.toEqual(MINIMAL)
+  })
+
+  it('sem hipótese diagnóstica, mantém o prontuário e avisa o médico', async () => {
+    const A = { ...MINIMAL.soap.A, hipotese_diagnostica: null }
+    claudeReturns(JSON.stringify({ ...MINIMAL, soap: { ...MINIMAL.soap, A } }))
+    const record = await generateSOAP('Consulta sem hipótese dita.', SOAP_CTX)
+
+    expect(record.soap.A.hipotese_diagnostica).toBe('')
+    expect(record.soap.S).toEqual(MINIMAL.soap.S)
+    expect(record.alertas).toEqual(['Hipótese diagnóstica: não informada pelo médico', ...MINIMAL.alertas])
   })
 
   it('deve lançar erro descritivo quando o Claude devolve texto fora do JSON', async () => {

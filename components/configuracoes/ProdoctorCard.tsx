@@ -35,6 +35,8 @@ export interface ProdoctorUnit {
   /** null: opção indisponível (migration da agenda pendente). */
   agendaSyncEnabled?: boolean | null
   agendaSyncedAt?: string | null
+  /** null: opção indisponível (migration da teleconsulta pendente). */
+  teleconsultaEnabled?: boolean | null
 }
 
 const NONE = '__none__'
@@ -74,6 +76,8 @@ function UnitPanel({
   const [enabled, setEnabled] = useState(unit.enabled)
   const agendaAvailable = unit.agendaSyncEnabled != null
   const [agendaSync, setAgendaSync] = useState(unit.agendaSyncEnabled === true)
+  const teleconsultaAvailable = unit.teleconsultaEnabled != null
+  const [teleconsulta, setTeleconsulta] = useState(unit.teleconsultaEnabled === true)
   const [busy, setBusy] = useState<'test' | 'save' | 'catalog' | null>(null)
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -274,6 +278,9 @@ function UnitPanel({
         // Só com a integração ligada; desligar a opção apaga as importadas.
         ...(agendaAvailable
           ? { agendaSyncEnabled: !external && enabled && localCodigo !== null && usuarioCodigo !== null && agendaSync }
+          : {}),
+        ...(teleconsultaAvailable
+          ? { teleconsultaEnabled: !external && enabled && localCodigo !== null && usuarioCodigo !== null && teleconsulta }
           : {}),
       })
       // Conexão salva: reflete já na tela, mesmo que o mapeamento falhe abaixo.
@@ -479,6 +486,22 @@ function UnitPanel({
             Só para consulta: aparecem na /agenda, sem lembrete, cobrança ou cadastro de paciente. Desligar remove as importadas.
             {unit.agendaSyncEnabled && unit.agendaSyncedAt &&
               ` Última atualização: ${new Date(unit.agendaSyncedAt).toLocaleString('pt-BR')}.`}
+          </p>
+        </div>
+      )}
+
+      {!external && teleconsultaAvailable && (
+        <div className="space-y-1">
+          <div className="flex items-center gap-3">
+            <Switch
+              checked={teleconsulta && enabled && canEnable}
+              onCheckedChange={setTeleconsulta}
+              disabled={!enabled || !canEnable || busy !== null || credsDirty}
+            />
+            <span className="text-sm text-gray-700">Atende teleconsulta</span>
+          </div>
+          <p className="text-xs text-gray-400">
+            A Clara pergunta se a consulta é presencial ou teleconsulta e, na teleconsulta, pede o e-mail do paciente. O link é enviado pelo ProDoctor.
           </p>
         </div>
       )}

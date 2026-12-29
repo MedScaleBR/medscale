@@ -13,6 +13,7 @@ import {
   MapPin,
   Clock,
   Hourglass,
+  CalendarClock,
   Wallet,
   TrendingUp,
   Users,
@@ -37,6 +38,7 @@ const MODULE_ICONS: Record<ModuleSlug, typeof LayoutDashboard> = {
   locations: MapPin,
   schedule: Clock,
   waitlist: Hourglass,
+  return_reminders: CalendarClock,
   campaigns: TrendingUp,
   patients: Users,
   settings: Settings,
@@ -63,7 +65,7 @@ interface NavGroup {
 
 export const NAV_GROUPS: NavGroup[] = [
   { label: null, modules: ['dashboard'] },
-  { label: 'Atendimento', modules: ['agenda', 'conversations', 'waitlist'] },
+  { label: 'Atendimento', modules: ['agenda', 'conversations', 'waitlist', 'return_reminders'] },
   { label: 'Pacientes', modules: ['patients', 'transcriptions'] },
   { label: 'Operação', modules: ['locations'] },
   { label: 'Financeiro', modules: ['finance', 'revenue_cycle', 'billing'] },

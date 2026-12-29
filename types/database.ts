@@ -73,6 +73,7 @@ export type HandoffTriggerReason =
   | 'prodoctor_falha'
 export type PatientSex = 'feminino' | 'masculino'
 export type SchedulingMode = 'internal' | 'external'
+export type AppointmentModality = 'presencial' | 'teleconsulta'
 export type IntakeField =
   | 'full_name'
   | 'birth_date'
@@ -136,6 +137,7 @@ export type ModuleSlug =
   | 'locations'
   | 'schedule'
   | 'waitlist'
+  | 'return_reminders'
   | 'campaigns'
   | 'patients'
   | 'settings'
@@ -416,6 +418,7 @@ export interface Database {
           avatar_url: string | null
           phone: string | null
           crm: string | null
+          rqe: string | null
           crm_uf: string | null
           cbo_code: string | null
           specialty: string | null
@@ -844,6 +847,7 @@ export interface Database {
           prodoctor_local_codigo: number | null
           prodoctor_usuario_codigo: number | null
           prodoctor_paciente_codigo: number | null
+          modality: AppointmentModality | null // null = não informada
           reason: string | null
           created_at: string
           updated_at: string
@@ -1345,6 +1349,7 @@ export interface Database {
           agenda_sync_enabled: boolean
           agenda_sync_started_at: string | null
           agenda_synced_at: string | null
+          teleconsulta_enabled: boolean
           created_at: string
           updated_at: string
           updated_by: string | null
@@ -1395,6 +1400,83 @@ export interface Database {
             referencedColumns: ['id']
           },
         ]
+      }
+      return_reminders: {
+        Row: {
+          id: string
+          workspace_id: string
+          account_id: string
+          patient_name: string
+          patient_phone: string
+          phone_key: string
+          patient_key: string
+          prodoctor_paciente_codigo: number | null
+          due_date: string
+          send_from: string
+          consent: boolean
+          consent_at: string | null
+          status: 'pending' | 'closed' | 'cancelled' | 'opted_out'
+          hold_reason: string | null
+          last_checked_at: string | null
+          created_by: string | null
+          created_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['return_reminders']['Row']> & {
+          workspace_id: string
+          account_id: string
+          patient_name: string
+          patient_phone: string
+          phone_key: string
+          patient_key: string
+          due_date: string
+          send_from: string
+        }
+        Update: Partial<Database['public']['Tables']['return_reminders']['Row']>
+        Relationships: []
+      }
+      return_reminder_sends: {
+        Row: {
+          id: string
+          reminder_id: string
+          account_id: string
+          patient_key: string
+          attempt: number
+          status: 'reserved' | 'sent' | 'failed' | 'undelivered'
+          error_code: number | null
+          whatsapp_id: string | null
+          reserved_at: string
+          sent_at: string | null
+        }
+        Insert: Partial<Database['public']['Tables']['return_reminder_sends']['Row']> & {
+          reminder_id: string
+          account_id: string
+          patient_key: string
+          attempt: number
+        }
+        Update: Partial<Database['public']['Tables']['return_reminder_sends']['Row']>
+        Relationships: [
+          {
+            foreignKeyName: 'return_reminder_sends_reminder_id_fkey'
+            columns: ['reminder_id']
+            referencedRelation: 'return_reminders'
+            referencedColumns: ['id']
+          },
+        ]
+      }
+      return_reminder_opt_outs: {
+        Row: {
+          account_id: string
+          phone_key: string
+          source: 'button' | 'clara' | 'team'
+          created_at: string
+        }
+        Insert: Partial<Database['public']['Tables']['return_reminder_opt_outs']['Row']> & {
+          account_id: string
+          phone_key: string
+          source: 'button' | 'clara' | 'team'
+        }
+        Update: Partial<Database['public']['Tables']['return_reminder_opt_outs']['Row']>
+        Relationships: []
       }
       prodoctor_insurer_map: {
         Row: {
@@ -2161,6 +2243,10 @@ export interface Database {
     }
     Views: Record<string, never>
     Functions: {
+      claim_return_reminder_send: {
+        Args: { p_reminder_id: string; p_attempt: number }
+        Returns: string | null
+      }
       sales_record_inbound: {
         Args: {
           p_phone: string

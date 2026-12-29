@@ -1,3 +1,4 @@
+import { loadRecentReturnNotice, optOutOfReturns } from '@/lib/returns/opt-out'
 import { createAdminClient } from '@/lib/supabase/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { sendWhatsAppMessage } from '@/lib/whatsapp/send'
@@ -47,7 +48,7 @@ import { bookOnProdoctor, cancelOnProdoctor } from '@/lib/prodoctor/booking'
 import { ProdoctorValidationError } from '@/lib/prodoctor/client'
 import { loadProdoctorConnection, loadProdoctorInsurerMap, recordProdoctorResult } from '@/lib/prodoctor/connection'
 import { escalateProdoctorFailure } from '@/lib/prodoctor/notify'
-import { buildAgentContext, loadAccountUnits, loadStoredIntake, type AgentContext, type AgentPatient } from '@/lib/llm/agent-context'
+import { buildAgentContext, collectedFields, loadAccountUnits, loadStoredIntake, type AgentContext, type AgentPatient } from '@/lib/llm/agent-context'
 import { generateReply } from '@/lib/llm/agent-reply'
 import { inferSexFromName } from '@/lib/llm/infer-sex'
 import { appointmentDedupKey, externalRequestDedupKey, queueLeadConversion } from '@/lib/meta/conversions'
@@ -151,7 +152,7 @@ async function getOrCreateConversation(
 ) {
   const { data: existing } = await supabase
     .from('conversations')
-    .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id')
+    .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id, patient_id')
     .eq('account_id', accountId)
     .eq('patient_phone', patientPhone)
     .order('started_at', { ascending: false })
@@ -167,7 +168,7 @@ async function getOrCreateConversation(
         patient_phone: patientPhone,
         workspace_id: defaultWorkspaceId,
       })
-      .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id')
+      .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id, patient_id')
       .single()
     // 23505 = unique_violation (conversations_account_phone_key). Paciente novo
     // numa conta com saudação automática no app: a mensagem dele e o echo da
@@ -177,7 +178,7 @@ async function getOrCreateConversation(
     if (insertError?.code === '23505') {
       const { data: winner } = await supabase
         .from('conversations')
-        .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id')
+        .select('id, status, bot_paused, bot_paused_until, archived_at, workspace_id, patient_id')
         .eq('account_id', accountId)
         .eq('patient_phone', patientPhone)
         .maybeSingle()
@@ -192,6 +193,7 @@ async function getOrCreateConversation(
     resolved_at?: null
     archived_at?: null
     workspace_id?: string
+    patient_id?: string
   } = {}
   if (existing.status === 'resolved' && !existing.bot_paused) {
     updates.status = 'open'
@@ -204,6 +206,10 @@ async function getOrCreateConversation(
   // numa conta que só agora tem uma unidade) — liga na unidade conhecida.
   if (!existing.workspace_id && defaultWorkspaceId) {
     updates.workspace_id = defaultWorkspaceId
+  }
+  // Conversa criada pelo lembrete de retorno: o paciente só existe a partir da resposta.
+  if (existing.patient_id === null && patientId) {
+    updates.patient_id = patientId
   }
   if (Object.keys(updates).length > 0) {
     await supabase.from('conversations').update(updates).eq('id', existing.id)
@@ -573,7 +579,7 @@ export async function processIncomingMessage(params: ProcessMessageParams) {
   const patient: AgentPatient | null = patientRow
     ? { id: patientRow.id, full_name: patientRow.full_name, birth_date: patientRow.birth_date ?? null, persisted: true }
     : null
-  const collected = new Set(units.flatMap((u) => u.botSettings?.intakeFields ?? []))
+  const collected = collectedFields(units)
 
   // 6. Contexto (horários livres, consultas, catálogo, convênios) — só leitura.
   const ctx = await buildAgentContext({
@@ -589,6 +595,7 @@ export async function processIncomingMessage(params: ProcessMessageParams) {
     history,
     now: new Date(),
     channelReady: Boolean(botConfig.phoneNumberId && botConfig.metaToken),
+    returnNotice: account.returnRemindersEnabled ? await loadRecentReturnNotice(supabase, accountId, patientPhone) : null,
   })
 
   // 7. Prompt + Claude.
@@ -709,7 +716,7 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
       }
 
       case 'book': {
-        const { result: booked, prodoctor } = await bookAppointment(ctx, plan, io, effect)
+        const { result: booked, prodoctor } = await bookAppointment(ctx, plan, io, effect, outcome)
         if (booked === 'slot_taken') outcome.bookingFailed = true
         if (booked === 'prodoctor_failed') outcome.prodoctorFailed = true
         newBooking = booked === 'ok' ? 'ok' : 'failed'
@@ -733,6 +740,16 @@ async function applyEffects(ctx: AgentContext, plan: AgentPlan, io: ApplyIo) {
 
       case 'waitlist':
         await addToWaitlist(ctx, plan, io, effect)
+        break
+
+      case 'reminder_opt_out':
+        try {
+          await optOutOfReturns(supabase, accountId, patientPhone, 'clara')
+        } catch {
+          // Não derruba o resto da resposta, mas o paciente fica sabendo.
+          console.error(`[returns] opt-out não gravado conversation=${io.conversationId}`)
+          outcome.reminderOptOutFailed = true
+        }
         break
 
       default:
@@ -930,10 +947,11 @@ async function bookAppointment(
   ctx: AgentContext,
   plan: AgentPlan,
   io: ApplyIo,
-  effect: BookEffect
+  effect: BookEffect,
+  outcome: ApplyOutcome
 ): Promise<{ result: 'ok' | 'slot_taken' | 'prodoctor_failed'; prodoctor: boolean }> {
   const prodoctor = await isProdoctorBookingUnit(ctx, io, effect.workspace_id)
-  return { result: await bookAppointmentIn(ctx, plan, io, effect, prodoctor), prodoctor }
+  return { result: await bookAppointmentIn(ctx, plan, io, effect, prodoctor, outcome), prodoctor }
 }
 
 // prodoctorEnabled vem do cache de getAccountUnits (5 min, por instância): uma
@@ -962,7 +980,8 @@ async function bookAppointmentIn(
   plan: AgentPlan,
   io: ApplyIo,
   effect: BookEffect,
-  prodoctorUnit: boolean
+  prodoctorUnit: boolean,
+  outcome: ApplyOutcome
 ): Promise<'ok' | 'slot_taken' | 'prodoctor_failed'> {
   const { supabase, conversationId } = io
   const { accountId, accountName, patientPhone, unitById } = ctx
@@ -1003,6 +1022,7 @@ async function bookAppointmentIn(
       return booked.kind
     }
     prodoctorCodes = booked.codes
+    if (booked.teleconsultaUnconfirmed) outcome.teleconsultaUnconfirmed = true
   }
 
   const { data: appt } = await supabase
@@ -1027,6 +1047,7 @@ async function bookAppointmentIn(
         health_plan: selectedInsurer.name,
       } : {}),
       ...(effect.reason ? { reason: effect.reason } : {}),
+      ...(effect.modality ? { modality: effect.modality } : {}),
       ...(prodoctorCodes ?? {}),
     })
     .select()
@@ -1123,7 +1144,7 @@ async function bookOnProdoctorUnit(
   io: ApplyIo,
   effect: BookEffect,
   appointmentType: 'consulta' | 'retorno' | null
-): Promise<{ kind: 'ok'; codes: ProdoctorCodes } | { kind: 'slot_taken' } | { kind: 'prodoctor_failed' }> {
+): Promise<{ kind: 'ok'; codes: ProdoctorCodes; teleconsultaUnconfirmed: boolean } | { kind: 'slot_taken' } | { kind: 'prodoctor_failed' }> {
   const { supabase, conversationId } = io
   const unitId = effect.workspace_id
   const fail = async (detail: string) => {
@@ -1185,11 +1206,18 @@ async function bookOnProdoctorUnit(
     convenioCodigo,
     tipo: appointmentType === 'retorno' ? 'retorno' : 'consulta',
     reason: effect.reason,
+    ...(effect.modality ? { modalidade: effect.modality } : {}),
   })
 
   if (result.ok) {
+    // Marcada, mas sem a confirmação de que é teleconsulta: a equipe confere lá.
+    const teleconsultaUnconfirmed = effect.modality === 'teleconsulta' && result.teleconsultaConfirmada !== true
+    if (teleconsultaUnconfirmed) {
+      await fail('A consulta foi marcada no ProDoctor, mas ele não confirmou que é teleconsulta. Confira o tipo do agendamento e o envio do link ao paciente.')
+    }
     return {
       kind: 'ok',
+      teleconsultaUnconfirmed,
       codes: {
         prodoctor_local_codigo: conn.localCodigo,
         prodoctor_usuario_codigo: conn.usuarioCodigo,

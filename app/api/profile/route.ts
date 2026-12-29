@@ -29,11 +29,12 @@ export async function PATCH(req: NextRequest) {
   const body = await req.json()
   const update: ProfileUpdate = {}
 
-  const editableFields = ['full_name', 'specialty', 'crm', 'phone', 'avatar_url'] as const
+  const editableFields = ['full_name', 'specialty', 'crm', 'rqe', 'phone', 'avatar_url'] as const
   const MAX_LEN: Record<(typeof editableFields)[number], number> = {
     full_name: 120,
     specialty: 120,
     crm: 40,
+    rqe: 60,
     phone: 40,
     avatar_url: 500,
   }

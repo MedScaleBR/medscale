@@ -28,7 +28,7 @@ Estrutura obrigatória:
       "exames_resultados": "string | null — resultados discutidos se houver"
     },
     "A": {
-      "hipotese_diagnostica": "string — diagnóstico principal",
+      "hipotese_diagnostica": "string | null — diagnóstico principal dito pelo médico; null se ele não disse nenhum",
       "diagnosticos_secundarios": ["string"],
       "cid10": "string | null — código CID-10 se mencionado"
     },
@@ -76,6 +76,8 @@ const LOOP_ALERT =
 
 const LOW_SPEECH_ALERT =
   '⚠️ Pouca fala captada para a duração da gravação. O microfone pode ter ficado mudo em parte da consulta. Ouça o áudio antes de assinar.'
+
+const NO_DIAGNOSIS_ALERT = 'Hipótese diagnóstica: não informada pelo médico'
 
 // Remove um possível fence de markdown (```json ... ```) em volta do JSON —
 // o system prompt já instrui o Claude a nunca fazer isso, mas na prática o
@@ -149,6 +151,7 @@ export async function generateSOAP(
     // assinatura: a assinatura do médico continua sendo o gate real. Esta
     // camada só melhora a revisão, aparecendo onde ele já olha.
     const alertas = [...record.alertas]
+    if (!record.soap.A.hipotese_diagnostica) alertas.unshift(NO_DIAGNOSIS_ALERT)
     if (transcriptText.includes(SILENT_GAP_MARKER)) alertas.unshift(SILENT_GAP_ALERT)
     else if (hasLowSpeechDensity(transcriptText, costCtx.durationSeconds)) alertas.unshift(LOW_SPEECH_ALERT)
     if (hasTranscriptLoop(transcriptText)) alertas.unshift(LOOP_ALERT)

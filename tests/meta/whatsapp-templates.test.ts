@@ -9,12 +9,12 @@ describe('ensureWhatsAppTemplates', () => {
   beforeEach(() => vi.stubGlobal('fetch', vi.fn()))
   afterEach(() => vi.unstubAllGlobals())
 
-  it('cria os três templates num WABA vazio', async () => {
+  it('cria todos os templates num WABA vazio', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(ok({ data: [] })).mockResolvedValue(ok({ id: 't1', status: 'PENDING' }))
 
     const r = await ensureWhatsAppTemplates('waba-1', 'tok')
 
-    expect(r.created).toEqual(['appointment_reminder_2', 'waitlist_slot_available', 'waitlist_slot_specific'])
+    expect(r.created).toEqual(['appointment_reminder_2', 'waitlist_slot_available', 'waitlist_slot_specific', 'return_reminder'])
     expect(r.failed).toEqual([])
 
     const [url, init] = vi.mocked(fetch).mock.calls[1]
@@ -28,6 +28,10 @@ describe('ensureWhatsAppTemplates', () => {
     expect(component.type).toBe('BODY')
     expect(component.example.body_text[0]).toHaveLength(4)
     expect(JSON.parse(body.get('components')!)[1]).toEqual({ type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Confirmar consulta' }] })
+
+    const retorno = new URLSearchParams(String(vi.mocked(fetch).mock.calls[4][1]?.body))
+    expect(retorno.get('category')).toBe('MARKETING')
+    expect(JSON.parse(retorno.get('components')!)[1].buttons.map((b: { text: string }) => b.text)).toEqual(['Quero agendar', 'Não quero lembretes'])
   })
 
   it('não recria o que já existe no WABA', async () => {
@@ -38,8 +42,8 @@ describe('ensureWhatsAppTemplates', () => {
     const r = await ensureWhatsAppTemplates('waba-1', 'tok')
 
     expect(r.existing).toEqual(['appointment_reminder_2'])
-    expect(r.created).toEqual(['waitlist_slot_available', 'waitlist_slot_specific'])
-    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(3)
+    expect(r.created).toEqual(['waitlist_slot_available', 'waitlist_slot_specific', 'return_reminder'])
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(4)
   })
 
   it('falha de um template não impede os outros', async () => {
@@ -51,7 +55,7 @@ describe('ensureWhatsAppTemplates', () => {
     const r = await ensureWhatsAppTemplates('waba-1', 'tok')
 
     expect(r.failed).toEqual([{ name: 'appointment_reminder_2', error: 'Invalid parameter' }])
-    expect(r.created).toEqual(['waitlist_slot_available', 'waitlist_slot_specific'])
+    expect(r.created).toEqual(['waitlist_slot_available', 'waitlist_slot_specific', 'return_reminder'])
   })
 
   it('sem conseguir listar, marca todos como falha e não tenta criar', async () => {
@@ -59,7 +63,7 @@ describe('ensureWhatsAppTemplates', () => {
 
     const r = await ensureWhatsAppTemplates('waba-1', 'tok')
 
-    expect(r.failed).toHaveLength(3)
+    expect(r.failed).toHaveLength(4)
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
   })
 

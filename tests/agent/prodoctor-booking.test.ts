@@ -57,6 +57,8 @@ vi.mock('@/lib/prodoctor/slots', () => ({ getProdoctorFreeSlotsByDay: pd.getProd
 
 import { processIncomingMessage } from '@/lib/llm/agent'
 import { BOOKING_FAILED_MESSAGE, PRODOCTOR_CANCEL_FAILED_MESSAGE, PRODOCTOR_FAILED_MESSAGE } from '@/lib/llm/agent-plan'
+import { MODALITY_REQUIRED_MESSAGE, teleconsultaConfirmedMessage, teleconsultaUnconfirmedMessage } from '@/lib/bot/teleconsulta'
+import { intakeMissingMessage } from '@/lib/bot/unit-settings'
 import {
   resetAgentHarness,
   mergeSupabaseConfig,
@@ -498,5 +500,147 @@ describe('resolveFinalMessage — desmarcação no ProDoctor falhou', () => {
     )
     expect(resolveFinalMessage(message, { ...outcome, prodoctorCancelFailed: false, cancellationFailed: true }))
       .toBe(CANCELLATION_FAILED_MESSAGE)
+  })
+})
+
+describe('processIncomingMessage — presencial ou teleconsulta', () => {
+  const ADDRESS = 'Rua das Flores, 120, Moema'
+  const confirm = (...lines: string[]) =>
+    [`Consulta confirmada! Te espero na ${ADDRESS}.`, `AGENDAMENTO_CONFIRMADO: ${SLOT}`, 'CONVENIO_ID: PARTICULAR', ...lines].join('\n')
+
+  function teleUnit(teleconsultaEnabled: boolean | undefined) {
+    prodoctorUnit()
+    state.units = [{ ...state.units[0], address: ADDRESS, teleconsultaEnabled }]
+  }
+
+  beforeEach(() => {
+    resetAgentHarness()
+    vi.clearAllMocks()
+    teleUnit(true)
+    pd.loadProdoctorConnection.mockResolvedValue({ ...CONN })
+    pd.loadProdoctorInsurerMap.mockResolvedValue(new Map())
+    pd.getProdoctorFreeSlotsByDay.mockResolvedValue({ '2026-12-16': ['09:00'] })
+    pd.bookOnProdoctor.mockResolvedValue({ ok: true, pacienteCodigo: 501 })
+    pd.cancelOnProdoctor.mockResolvedValue({ ok: true })
+  })
+
+  const insertPayload = (s: ReturnType<typeof setup>) => s.callsTo('appointments', 'insert')[0]?.payload as Record<string, unknown>
+
+  it('presencial: marca presencial, grava a modalidade e diz na confirmação', async () => {
+    const supabase = setup()
+    state.claudeResponses = [confirm('MODALIDADE: PRESENCIAL')]
+    await processIncomingMessage(PARAMS)
+
+    expect(pd.bookOnProdoctor.mock.calls[0][2].modalidade).toBe('presencial')
+    expect(insertPayload(supabase).modality).toBe('presencial')
+    expect(lastSentMessage()).toBe(`Consulta confirmada! Te espero na ${ADDRESS}.\n\nA consulta é presencial.`)
+  })
+
+  it('presencial já dito pela Clara: não repete', async () => {
+    setup()
+    state.claudeResponses = [`Consulta presencial confirmada!\nAGENDAMENTO_CONFIRMADO: ${SLOT}\nCONVENIO_ID: PARTICULAR\nMODALIDADE: PRESENCIAL`]
+    await processIncomingMessage(PARAMS)
+    expect(lastSentMessage()).toBe('Consulta presencial confirmada!')
+  })
+
+  it('presencial não exige e-mail', async () => {
+    setup({ patients: { select: { data: { ...COMPLETE_PATIENT, email: null } }, update: { data: null } } })
+    state.claudeResponses = [confirm('MODALIDADE: PRESENCIAL')]
+    await processIncomingMessage(PARAMS)
+    expect(pd.bookOnProdoctor).toHaveBeenCalledTimes(1)
+  })
+
+  it('teleconsulta com e-mail: marca, grava e confirma sem o endereço', async () => {
+    pd.bookOnProdoctor.mockResolvedValue({ ok: true, pacienteCodigo: 501, teleconsultaConfirmada: true })
+    const supabase = setup()
+    state.claudeResponses = [confirm('MODALIDADE: TELECONSULTA', 'EMAIL: nova@example.com')]
+    await processIncomingMessage(PARAMS)
+
+    const input = pd.bookOnProdoctor.mock.calls[0][2]
+    expect(input.modalidade).toBe('teleconsulta')
+    expect(input.patient.email).toBe('nova@example.com')
+    expect(insertPayload(supabase).modality).toBe('teleconsulta')
+    expect(supabase.callsTo('patients', 'update').map((c) => c.payload)).toContainEqual({ email: 'nova@example.com' })
+    expect(lastSentMessage()).toBe(teleconsultaConfirmedMessage(new Date(SLOT).toISOString()))
+    expect(lastSentMessage()).toContain('teleconsulta')
+    expect(lastSentMessage()).toContain('16 de dezembro')
+    expect(lastSentMessage()).toContain('09:00')
+    expect(lastSentMessage()).not.toContain('Flores')
+    expect(pd.escalateProdoctorFailure).not.toHaveBeenCalled()
+  })
+
+  it('teleconsulta sem e-mail: não marca e pede o e-mail', async () => {
+    const supabase = setup({ patients: { select: { data: { ...COMPLETE_PATIENT, email: null } }, update: { data: null } } })
+    state.claudeResponses = [confirm('MODALIDADE: TELECONSULTA')]
+    await processIncomingMessage(PARAMS)
+    expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
+    expect(supabase.callsTo('appointments', 'insert')).toHaveLength(0)
+    expect(lastSentMessage()).toBe(intakeMissingMessage(['email']))
+  })
+
+  it('teleconsulta com e-mail inválido: pede o e-mail', async () => {
+    setup({ patients: { select: { data: { ...COMPLETE_PATIENT, email: null } }, update: { data: null } } })
+    state.claudeResponses = [confirm('MODALIDADE: TELECONSULTA', 'EMAIL: nao-tenho')]
+    await processIncomingMessage(PARAMS)
+    expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
+    expect(lastSentMessage()).toBe(intakeMissingMessage(['email']))
+  })
+
+  it('e-mail guardado que o paciente não disse nesta conversa não serve (o link iria para outra pessoa)', async () => {
+    setup()
+    state.claudeResponses = [confirm('MODALIDADE: TELECONSULTA')]
+    await processIncomingMessage(PARAMS)
+    expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
+    expect(lastSentMessage()).toBe(intakeMissingMessage(['email']))
+  })
+
+  it('e-mail guardado que o paciente disse nesta conversa serve', async () => {
+    pd.bookOnProdoctor.mockResolvedValue({ ok: true, pacienteCodigo: 501, teleconsultaConfirmada: true })
+    setup({ messages: { insert: { data: null }, select: { data: [{ role: 'user', content: 'meu e-mail é Maria@Example.com' }] } } })
+    state.claudeResponses = [confirm('MODALIDADE: TELECONSULTA')]
+    await processIncomingMessage(PARAMS)
+    expect(pd.bookOnProdoctor.mock.calls[0][2].patient.email).toBe('maria@example.com')
+  })
+
+  it('sem a modalidade: pergunta, não marca e não cancela a antiga', async () => {
+    const supabase = setup()
+    state.claudeResponses = [confirm(`CANCELAMENTO_CONFIRMADO: ${OLD_APPT}`)]
+    await processIncomingMessage(PARAMS)
+    expect(pd.bookOnProdoctor).not.toHaveBeenCalled()
+    expect(pd.cancelOnProdoctor).not.toHaveBeenCalled()
+    expect(cancelledUpdates(supabase)).toHaveLength(0)
+    expect(lastSentMessage()).toBe(MODALITY_REQUIRED_MESSAGE)
+  })
+
+  it('ProDoctor não confirmou a teleconsulta: grava, avisa a equipe e não promete o link', async () => {
+    pd.bookOnProdoctor.mockResolvedValue({ ok: true, pacienteCodigo: 501, teleconsultaConfirmada: false })
+    const supabase = setup()
+    state.claudeResponses = [confirm('MODALIDADE: TELECONSULTA', 'EMAIL: nova@example.com')]
+    await processIncomingMessage(PARAMS)
+    expect(supabase.callsTo('appointments', 'insert')).toHaveLength(1)
+    expect(pd.escalateProdoctorFailure).toHaveBeenCalledTimes(1)
+    expect(lastSentMessage()).toBe(teleconsultaUnconfirmedMessage(new Date(SLOT).toISOString()))
+    expect(lastSentMessage()).not.toMatch(/link/i)
+  })
+
+  it('falha do ProDoctor na teleconsulta: mensagem de falha, não a confirmação', async () => {
+    pd.bookOnProdoctor.mockResolvedValue({ ok: false, reason: 'needs_team', detail: 'x' })
+    setup()
+    state.claudeResponses = [confirm('MODALIDADE: TELECONSULTA', 'EMAIL: nova@example.com')]
+    await processIncomingMessage(PARAMS)
+    expect(lastSentMessage()).toBe(PRODOCTOR_FAILED_MESSAGE)
+  })
+
+  it.each([false, undefined])('opção desligada (%s): tudo como antes, mesmo com o marcador', async (enabled) => {
+    teleUnit(enabled)
+    const supabase = setup()
+    state.claudeResponses = [confirm('MODALIDADE: TELECONSULTA', 'EMAIL: nova@example.com')]
+    await processIncomingMessage(PARAMS)
+
+    expect(pd.bookOnProdoctor.mock.calls[0][2]).not.toHaveProperty('modalidade')
+    expect(insertPayload(supabase)).not.toHaveProperty('modality')
+    // E-mail não é coletado nesta unidade: o marcador é ignorado.
+    expect(supabase.callsTo('patients', 'update')).toHaveLength(0)
+    expect(lastSentMessage()).toBe(`Consulta confirmada! Te espero na ${ADDRESS}.`)
   })
 })

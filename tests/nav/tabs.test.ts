@@ -10,7 +10,7 @@ import type { ModuleSlug } from '@/lib/session/context'
 const ALL: ModuleSlug[] = [
   'dashboard', 'agenda', 'conversations', 'locations', 'schedule',
   'waitlist', 'campaigns', 'patients', 'settings', 'transcriptions',
-  'finance', 'revenue_cycle', 'billing',
+  'finance', 'revenue_cycle', 'billing', 'return_reminders',
 ]
 
 describe('isModuleVisible', () => {

@@ -60,6 +60,7 @@ export function describeEffect(effect: AgentEffect): string {
         effect.insurer ? `convênio ${effect.insurer.name}` : 'particular',
         effect.procedure ? effect.procedure.name : null,
         effect.reason ? `motivo: ${effect.reason}` : null,
+        effect.modality ?? null,
       ].filter(Boolean)
       return `Agendaria ${formatSimDateTime(effect.start)} em ${effect.unit_name} (${extras.join(' · ')}). Antes de gravar, a produção confere de novo se o horário está livre.`
     }
@@ -71,6 +72,8 @@ export function describeEffect(effect: AgentEffect): string {
         : 'Cancelaria a consulta indicada pela Clara'
     case 'waitlist':
       return `Colocaria o paciente na lista de espera de ${effect.unit_name} para ${formatBirth(effect.date)}${effect.time ? ` às ${effect.time}` : ''}`
+    case 'reminder_opt_out':
+      return 'Registraria que o paciente não quer receber lembretes de retorno'
     case 'handoff':
       return effect.summary
         ? `Transferiria para a equipe (agenda externa) com este resumo:\n${formatExternalRequestLines(effect.summary, effect.unit_name).join('\n')}`
@@ -92,6 +95,8 @@ export function describeEffect(effect: AgentEffect): string {
           return 'Bloqueado: a unidade não aceita o convênio escolhido (ou não atende particular). A Clara explica e oferece as opções'
         case 'unit_required':
           return 'Bloqueado: horário confirmado sem unidade (a Clara pergunta a unidade)'
+        case 'modality_required':
+          return 'Bloqueado: falta saber se é presencial ou teleconsulta (a Clara pergunta)'
         case 'discount_not_configured':
           return 'Bloqueado: a resposta prometia um desconto que não está configurado. A mensagem foi descartada'
         case 'booking_not_registered':
@@ -104,7 +109,7 @@ export function describeEffect(effect: AgentEffect): string {
         internal_unit: 'em unidade com agenda na MedScale',
         invalid_value: 'valor inválido',
         no_unit: 'sem unidade definida',
-        module_disabled: 'módulo de lista de espera desligado',
+        module_disabled: 'módulo desligado',
       }
       return `Marcador ignorado: ${effect.marker} (${why[effect.reason] ?? effect.reason})`
     }

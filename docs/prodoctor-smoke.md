@@ -55,6 +55,16 @@ O script usa um banco de mentira em memória: nada é gravado no MedScale. A sen
 - [ ] Ligar a integração só depois de tudo acima.
 - [ ] Ligar fora do horário de atendimento e esperar 5 minutos antes de anunciar à clínica: as outras instâncias do servidor guardam a configuração da Clara por até 5 minutos.
 
+## Teleconsulta
+
+A documentação da API aceita `tipoAgendamento.teleconsulta` e `email` em `Agenda/Inserir` e `Agenda/Alterar`. Antes de ligar "Atende teleconsulta" numa unidade:
+
+- [ ] Aplicar `supabase/migration_prodoctor_teleconsulta.sql`.
+- [ ] Só leitura: rodar `scripts/prodoctor-agenda-smoke.ts` com `PRODOCTOR_DETALHAR` no horário de uma teleconsulta que já existe e anotar as flags de `tipoAgendamento` (vem `consulta` junto com `teleconsulta`?). _____
+- [ ] Marcar uma teleconsulta de teste pela Clara, com um e-mail da equipe, e conferir na tela do ProDoctor que ela aparece como teleconsulta.
+- [ ] Conferir que o link chegou nesse e-mail. Enviamos `naoEnviarMsgConfirmacao: false` só na teleconsulta, para não silenciar esse envio. _____
+- [ ] Conferir se o ProDoctor manda também outra mensagem ao paciente (SMS ou WhatsApp). _____
+
 ## Agenda do dia (consultas marcadas no ProDoctor na /agenda)
 
 Só leitura. Faça junto com a clínica, num dia em que ela consiga marcar, desmarcar e remarcar consultas de teste.

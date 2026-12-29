@@ -14,6 +14,7 @@ export type SOAPRecord = {
       exames_resultados: string | null
     }
     A: {
+      /** '' quando o médico não disse nenhuma hipótese na consulta. */
       hipotese_diagnostica: string
       diagnosticos_secundarios: string[]
       cid10: string | null
@@ -39,8 +40,8 @@ export type Transcription = Omit<
 
 // ── Validação do contrato do SOAPRecord ──────────────────────────────────────
 // O Claude devolve texto livre: `JSON.parse(raw) as SOAPRecord` só faz o cast
-// e mente pro TypeScript — um prontuário sem queixa principal ou sem hipótese
-// diagnóstica chegava a `draft_ready` e ia parar na tela do médico como se
+// e mente pro TypeScript — um prontuário sem queixa principal ou sem
+// história chegava a `draft_ready` e ia parar na tela do médico como se
 // estivesse completo. Aqui a falha vira erro explícito, que o retry das rotas
 // já sabe tratar.
 
@@ -125,7 +126,9 @@ export function validateSOAPRecord(data: unknown): SOAPRecord {
         exames_resultados: nullableString(O, 'soap.O', 'exames_resultados'),
       },
       A: {
-        hipotese_diagnostica: requiredString(A, 'soap.A', 'hipotese_diagnostica'),
+        // Nem toda consulta tem hipótese dita, e o prompt proíbe inventar uma.
+        // Fica vazia e generateSOAP avisa o médico, em vez de perder o prontuário.
+        hipotese_diagnostica: nullableString(A, 'soap.A', 'hipotese_diagnostica') ?? '',
         diagnosticos_secundarios: stringArray(A, 'soap.A', 'diagnosticos_secundarios'),
         cid10: nullableString(A, 'soap.A', 'cid10'),
       },

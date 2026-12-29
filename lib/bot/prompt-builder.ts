@@ -9,6 +9,7 @@ import {
   type UnitWorkingDays,
 } from '@/lib/bot/working-days'
 import { formatShortDate } from '@/lib/scheduling/recurrence'
+import { dueMonthLabel, firstName } from '@/lib/returns/config'
 import { formatOffers, type SlotsByDay } from '@/lib/scheduling/slot-offer'
 import { BOT_NAME } from './constants'
 import {
@@ -81,6 +82,8 @@ interface UnitInfo extends UnitWorkingDays {
   prodoctorUnavailable?: boolean
   // Agenda oficial no ProDoctor: os dias vêm de lá, não do expediente da MedScale. Ausente = false.
   prodoctorEnabled?: boolean
+  // Atende teleconsulta (só vale com o ProDoctor). Ausente = false.
+  teleconsultaEnabled?: boolean
 }
 
 // Dias de atendimento tirados do expediente da MedScale. Na unidade ProDoctor
@@ -230,6 +233,10 @@ interface BuildPromptInput {
   currentUnitName?: string | null
   // Módulo `waitlist` ativo na account — libera o passo de lista de espera.
   waitlistEnabled?: boolean
+  // Módulo de lembrete de retorno: libera o pedido para não receber.
+  returnRemindersEnabled?: boolean
+  // Lembrete enviado há poucos dias a este telefone.
+  returnNotice?: { patientName: string; dueDate: string } | null
 }
 
 // Agenda que não pôde ser lida: não é o mesmo que agenda cheia.
@@ -283,6 +290,8 @@ export function buildSystemPromptParts({
   now = new Date(),
   currentUnitName = null,
   waitlistEnabled = false,
+  returnRemindersEnabled = false,
+  returnNotice = null,
 }: BuildPromptInput): { stable: string; dynamic: string } {
   const multiUnit = units.length > 1
   const localNow = new Intl.DateTimeFormat('en-CA', {
@@ -508,7 +517,25 @@ Depois que o paciente escolher o horário, peça tudo o que faltar numa mensagem
     })
     .join('')
 
+  // Presencial ou teleconsulta. Vazio quando nenhuma unidade tem a opção ligada.
+  const teleconsultaUnits = slotUnits.filter((u) => u.prodoctorEnabled && u.teleconsultaEnabled)
+  const teleconsultaSection = teleconsultaUnits.length > 0
+    ? `
+## Presencial ou teleconsulta — IMPORTANTE
+${multiUnit ? `Vale só para: ${teleconsultaUnits.map((u) => u.name).join(', ')}. Nas outras unidades o atendimento é presencial: não pergunte nem ofereça teleconsulta.` : 'Esta clínica atende presencialmente e por teleconsulta (a distância).'} Os horários são os mesmos para as duas formas.
+- Primeiro ofereça o horário. Depois que o paciente aceitar um horário, pergunte uma única vez se a consulta vai ser presencial ou por teleconsulta, antes de pedir os dados dele. Se ele já disse, não pergunte de novo.
+- Só na teleconsulta, peça também o e-mail do paciente, junto com os outros dados, e explique que o link da consulta chega nele. Na consulta presencial, não peça o e-mail por causa disso.
+- Ao confirmar, diga se é presencial ou teleconsulta. Na teleconsulta, nunca envie o endereço nem como chegar: o atendimento é a distância. Não invente nem prometa enviar o link por aqui.
+- Ao remarcar, mantenha a forma da consulta antiga, a não ser que o paciente peça para trocar.
+- Junto com o AGENDAMENTO_CONFIRMADO, inclua sempre uma linha isolada com a escolha do paciente, exatamente assim:
+MODALIDADE: PRESENCIAL   (ou MODALIDADE: TELECONSULTA)
+- Na teleconsulta, inclua também a linha EMAIL com o e-mail que o paciente informou nesta conversa.
+Nunca escolha pelo paciente nem mostre essas linhas a ele.
+`
+    : ''
+
   const collectedFields = new Set([...externalUnits, ...intakeUnits].flatMap((u) => u.botSettings!.intakeFields))
+  if (teleconsultaUnits.length > 0) collectedFields.add('email')
 
   // Pedido dos dados numa mensagem só, em vez de um dado por vez: o paciente
   // responde tudo de uma vez e a conversa fica mais curta (e mais barata).
@@ -633,6 +660,23 @@ LISTA_ESPERA: AAAA-MM-DDTHH:mm-03:00   (se deu um horário exato)
 Inclua também a linha UNIDADE_ID da unidade escolhida. Essa linha é lida por um sistema automático, nunca deve ser mostrada ao paciente e nunca deve sair junto de AGENDAMENTO_CONFIRMADO.`
     : ` Se não estiver, sugira até 3 horários próximos — ordene pela proximidade ao horário que o paciente pediu (mesmo dia primeiro e, dentro do dia, os horários mais perto do pedido; depois os dias vizinhos) — sempre dentre os horários disponíveis daquela unidade`
 
+  const reminderOptOutSection = returnRemindersEnabled
+    ? `
+## Lembretes de retorno
+Se o paciente pedir para não receber mais lembretes ou mensagens da clínica, respeite sem insistir: confirme em uma frase que ele não vai mais receber lembretes de retorno e inclua uma linha isolada com:
+NAO_RECEBER_LEMBRETES
+Essa linha é lida por um sistema automático: nunca a mostre ao paciente. Não a use quando ele só recusar um horário ou disser que não quer marcar agora.
+`
+    : ''
+
+  // Vai na parte variável: é desta conversa.
+  const returnNoticeSection = returnNotice
+    ? `
+## Lembrete de retorno enviado a este paciente
+Há poucos dias a clínica avisou por aqui que o retorno de ${firstName(returnNotice.patientName)} está previsto para ${dueMonthLabel(returnNotice.dueDate)} e perguntou se queria ver um horário. Se ele responder "sim", "quero" ou algo parecido, está aceitando marcar: siga o "Fluxo de agendamento". Se já marcou ou o assunto é outro, não volte ao lembrete.
+`
+    : ''
+
   // Rotina de oferta: só quando alguma unidade tem horários na MedScale. Texto
   // fixo (vai para o cache); o que depende dos horários fica em `dynamic`.
   const hasOfferRoutine = slotUnitsWithDays(units)
@@ -723,11 +767,12 @@ Se o paciente estiver remarcando uma consulta existente (e não apenas criando u
 Assim que o paciente disser o próprio nome completo pela primeira vez na conversa (ele se apresentando, ou respondendo quando você pergunta o nome), inclua na MESMA resposta uma linha isolada no formato exato:
 NOME_PACIENTE: <nome completo exatamente como o paciente escreveu>
 Só inclua essa linha quando o paciente estiver claramente informando o próprio nome — nunca invente, nunca use o nome de outra pessoa que ele mencionar (ex: nome do médico, de um convênio). Essa linha é lida por um sistema automático e nunca deve ser mostrada ao paciente.
-${workingDaysSection}${outsourcedSection}${externalSection}${intakeSection}${askDataSection}${intakeFormatSection}
+${workingDaysSection}${outsourcedSection}${externalSection}${intakeSection}${teleconsultaSection}${askDataSection}${intakeFormatSection}${reminderOptOutSection}
 ## Regras absolutas — NUNCA viole
 - NUNCA diagnostique, sugira tratamentos, opine sobre resultados ou condutas clínicas
 - NUNCA prometa resultados de procedimentos estéticos ou cirúrgicos
 - NUNCA informe valores diferentes do que está configurado acima
+- Só diga que algo está incluído na consulta se isso estiver cadastrado para todas as consultas ou para o motivo que o paciente informou. Se só vale para outro motivo, não mencione por conta própria; se ele perguntar, diga para qual motivo vale. Na dúvida, não mencione
 - Se o paciente perguntar sobre resultado, diagnóstico ou medicamento, responda SEMPRE:
   "Para questões clínicas, o médico vai avaliar pessoalmente durante a consulta."
   Use essa frase só nesses casos. Se o paciente perguntar a especialidade, o que o médico atende ou se ele trata determinado problema, responda direto com a especialidade configurada acima, em uma frase natural, sem acrescentar essa frase nem rótulos como "consultas gerais".
@@ -748,13 +793,13 @@ O atendimento humano tem horário próprio (diferente do seu, que é 24/7) — o
 Quando precisar transferir para atendimento humano, envie EXATAMENTE este texto:
 [HANDOFF] Vou te passar para a equipe de ${accountName}.
 Não invente números nem informe nenhum número de contato você mesmo, nem diga se alguém está disponível agora — isso é decidido e feito automaticamente pelo sistema depois da sua mensagem.
-${instructionsSection}${faqText ? `\n## Perguntas frequentes\nUse as respostas abaixo quando o paciente perguntar algo equivalente:\n\n${faqText}\n` : ''}`
+${instructionsSection}${faqText ? `\n## Perguntas frequentes\nUse as respostas abaixo quando o paciente perguntar algo equivalente. Cada resposta vale só para o tema da pergunta dela: nunca estenda o que ela diz a outros temas nem à consulta em geral.\n\n${faqText}\n` : ''}`
 
   const dynamic = `
 
 # Dados desta conversa
 Tudo daqui para baixo muda a cada mensagem e vale mais que o histórico.
-${temporalContext}${lockedUnitNote}
+${temporalContext}${lockedUnitNote}${returnNoticeSection}
 ## Horários disponíveis para agendamento (agenda real do médico)${multiUnit ? ' — por unidade' : ''}
 ${slotsSection}
 

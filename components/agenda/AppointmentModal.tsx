@@ -25,8 +25,9 @@ import {
 import { AppointmentRecordingEntry } from '@/components/transcriptions/AppointmentRecordingEntry'
 import { AppointmentBillingFields, type AppointmentBillingValues } from '@/components/billing/AppointmentBillingFields'
 import type { InsurerOption } from '@/components/billing/PatientInsurances'
-import type { AppointmentType, AppointmentStatus, BillingType } from '@/types/database'
+import type { AppointmentModality, AppointmentType, AppointmentStatus, BillingType } from '@/types/database'
 import { UNDEFINED_TYPE_LABEL } from '@/lib/appointment-type'
+import { modalityLabel } from '@/lib/appointment-modality'
 import { PRODOCTOR_READONLY_ERROR } from '@/lib/prodoctor/readonly'
 import { friendlyErrorMessage } from '@/lib/friendly-errors'
 import { SexField } from './SexField'
@@ -66,6 +67,8 @@ export interface AppointmentFormValues {
   billing?: AppointmentBillingValues | null
   /** Consulta espelhada do ProDoctor: paciente e horário só mudam lá; a presença muda aqui. */
   prodoctor_readonly?: boolean
+  /** Só exibição: quem define é a Clara, ao marcar. */
+  modality?: AppointmentModality | null
   /** Nova consulta numa unidade com ProDoctor: é marcada lá (scheduled_at vira o ISO do horário livre). */
   prodoctor?: boolean
   /** AAAA-MM-DD. Obrigatório para marcar no ProDoctor. */
@@ -367,6 +370,9 @@ function AppointmentForm({ initialValues, workspaces, onSave, onDelete, onOpenCh
       )}
 
       {readonly && <p className="text-sm text-gray-500">{PRODOCTOR_READONLY_ERROR}</p>}
+      {values.id && modalityLabel(values.modality) && (
+        <p className="text-sm text-gray-700">Modalidade: {modalityLabel(values.modality)}</p>
+      )}
       {prodoctorNew && (
         <p className="rounded-lg bg-[var(--cyan-10)] p-3 text-sm text-[var(--navy-dark)]">
           Esta unidade usa o ProDoctor. A consulta será marcada direto lá.

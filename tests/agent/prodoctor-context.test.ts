@@ -183,3 +183,81 @@ describe('buildAgentContext — ProDoctor', () => {
     expect(getProdoctorFreeSlotsByDay).not.toHaveBeenCalled()
   })
 })
+
+describe('teleconsulta por unidade', () => {
+  const isTeleQuery = (call: { filters: unknown[][] }) =>
+    call.filters.some((f) => f[0] === 'select' && String(f[1]).includes('teleconsulta_enabled'))
+  const setupUnits = (tele: { data: unknown; error?: unknown }) => {
+    g.supabase = createSupabaseMock({
+      workspaces: { select: { data: [
+        { id: 'w-pd', name: 'ProDoctor', scheduling_mode: 'internal' },
+        { id: 'w-ext', name: 'Externa', scheduling_mode: 'external' },
+      ] } },
+      prodoctor_connections: {
+        select: (call) => (isTeleQuery(call) ? tele : { data: [{ workspace_id: 'w-pd' }, { workspace_id: 'w-ext' }] }),
+      },
+    })
+  }
+
+  it('liga só na unidade com a opção e com o ProDoctor valendo', async () => {
+    setupUnits({ data: [{ workspace_id: 'w-pd', teleconsulta_enabled: true }, { workspace_id: 'w-ext', teleconsulta_enabled: true }] })
+    const [pd, ext] = await getAccountUnits('acc-tele-1')
+    expect(pd.teleconsultaEnabled).toBe(true)
+    expect(ext.teleconsultaEnabled).toBe(false)
+  })
+
+  it('opção desligada fica desligada', async () => {
+    setupUnits({ data: [{ workspace_id: 'w-pd', teleconsulta_enabled: false }] })
+    expect((await getAccountUnits('acc-tele-2'))[0].teleconsultaEnabled).toBe(false)
+  })
+
+  it('sem a migration: desligada, e o ProDoctor continua ligado', async () => {
+    setupUnits({ data: null, error: { code: '42703', message: 'column does not exist' } })
+    const [pd] = await getAccountUnits('acc-tele-3')
+    expect(pd).toMatchObject({ prodoctorEnabled: true, teleconsultaEnabled: false })
+  })
+
+  describe('consultas já agendadas no contexto', () => {
+    const PATIENT = { id: 'p1', full_name: 'Maria', birth_date: null, persisted: true }
+    const ROW = { id: 'ap1', scheduled_at: '2026-12-10T12:00:00Z', workspace_id: 'w-pd', status: 'agendado' }
+    const hasModality = (call: { filters: unknown[][] }) =>
+      call.filters.some((f) => f[0] === 'select' && String(f[1]).includes('modality'))
+
+    async function labels(teleconsultaEnabled: boolean, modality: { data: unknown; error?: unknown }) {
+      loadProdoctorConnection.mockResolvedValue(CONN)
+      getProdoctorFreeSlotsByDay.mockResolvedValue({})
+      g.supabase = createSupabaseMock({
+        appointments: { select: (call) => (hasModality(call) ? modality : { data: [ROW] }) },
+      })
+      const ctx = await buildAgentContext({
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        supabase: g.supabase.client as any,
+        accountId: 'acc-1', botConfig: BOT_CONFIG,
+        account: { units: [unit('w-pd', { prodoctorEnabled: true, teleconsultaEnabled })], accountName: 'C', waitlistEnabled: false },
+        patientPhone: '5511999990000', patient: PATIENT, storedIntake: null,
+        conversation: { id: null, workspace_id: null }, message: 'oi',
+        history: [{ role: 'user', content: 'oi', sent_at: null }], now: NOW, channelReady: true,
+      })
+      return { ctx, label: ctx.upcomingAppointments[0].label, modalityQueries: g.supabase.callsTo('appointments', 'select').filter(hasModality).length }
+    }
+
+    it('com a opção ligada, diz a modalidade e coleta o e-mail', async () => {
+      const { ctx, label } = await labels(true, { data: [{ id: 'ap1', modality: 'teleconsulta' }] })
+      expect(label).toMatch(/ — teleconsulta$/)
+      expect(ctx.collectedFieldsAnywhere.has('email')).toBe(true)
+    })
+
+    it('erro ao ler a modalidade não derruba a lista', async () => {
+      const { ctx, label } = await labels(true, { data: null, error: { message: 'x' } })
+      expect(label).toMatch(/status: agendada$/)
+      expect(ctx.upcomingAppointmentsAvailable).toBe(true)
+    })
+
+    it('com a opção desligada, nem consulta a modalidade', async () => {
+      const { ctx, label, modalityQueries } = await labels(false, { data: [{ id: 'ap1', modality: 'teleconsulta' }] })
+      expect(modalityQueries).toBe(0)
+      expect(label).toMatch(/status: agendada$/)
+      expect(ctx.collectedFieldsAnywhere.has('email')).toBe(false)
+    })
+  })
+})
