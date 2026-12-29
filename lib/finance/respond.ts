@@ -8,7 +8,7 @@ import { recordClaudeCost, type CostContext } from '@/lib/costs/record'
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
-const MODEL = 'claude-sonnet-4-5'
+const MODEL = 'claude-sonnet-5-5'
 
 const SYSTEM = `Você é um assistente financeiro pessoal para médicos, integrado via WhatsApp.
 Tom: direto, amigável, profissional. Sem markdown. Máximo 1 emoji por mensagem.
@@ -27,6 +27,13 @@ vários gastos numa mensagem só. Responda direto, sem reclamar do formato.`
 const SYSTEM_COM_TOTAL = `${SYSTEM}
 
 Sempre confirme o que foi registrado e mostre o total do mês na mesma resposta.`
+
+// O claude-sonnet-5-5 pensa por padrão e o bloco `thinking` vem antes do texto;
+// o raciocínio conta dentro de max_tokens, por isso os limites abaixo têm folga.
+function firstText(content: Array<{ type: string; text?: string }>): string | null {
+  const block = content.find((b) => b.type === 'text')
+  return block && typeof block.text === 'string' ? block.text : null
+}
 
 export async function buildConfirmationMessage(
   entry: FinanceEntry,
@@ -51,7 +58,8 @@ Total de ${direcaoLabel.toLowerCase()} em ${typeLabel} em ${mes}: ${total}`
 
   const msg = await anthropic.messages.create({
     model: MODEL,
-    max_tokens: 120,
+    max_tokens: 1024,
+    output_config: { effort: 'low' },
     system: SYSTEM_COM_TOTAL,
     messages: [{ role: 'user', content: prompt }],
   })
@@ -66,7 +74,8 @@ Total de ${direcaoLabel.toLowerCase()} em ${typeLabel} em ${mes}: ${total}`
     stage: 'respond',
   })
 
-  return msg.content[0].type === 'text' ? toWhatsApp(msg.content[0].text) : `✅ ${desc} ${valor} registrado.`
+  const text = firstText(msg.content)
+  return text !== null ? toWhatsApp(text) : `✅ ${desc} ${valor} registrado.`
 }
 
 export interface QueryFilters {
@@ -124,7 +133,8 @@ Quantidade de lançamentos: ${entries.length}`
 
   const msg = await anthropic.messages.create({
     model: MODEL,
-    max_tokens: 400,
+    max_tokens: 2048,
+    output_config: { effort: 'low' },
     system: SYSTEM_COM_TOTAL,
     messages: [{ role: 'user', content: prompt }],
   })
@@ -139,7 +149,8 @@ Quantidade de lançamentos: ${entries.length}`
     stage: 'respond',
   })
 
-  return msg.content[0].type === 'text' ? toWhatsApp(msg.content[0].text) : `${escopo}: ${formatBRL(total)}`
+  const text = firstText(msg.content)
+  return text !== null ? toWhatsApp(text) : `${escopo}: ${formatBRL(total)}`
 }
 
 export function buildUndoMessage(entry: FinanceEntry): string {
@@ -154,7 +165,8 @@ export function buildNothingToUndoMessage(): string {
 export async function buildSmalltalkMessage(raw: string, costCtx: CostContext): Promise<string> {
   const msg = await anthropic.messages.create({
     model: MODEL,
-    max_tokens: 220,
+    max_tokens: 1024,
+    output_config: { effort: 'low' },
     system: `${SYSTEM}
 
 Responda à saudação de forma breve e calorosa. A separação PF/PJ é o que o médico
@@ -174,8 +186,9 @@ No máximo 5 linhas curtas.`,
     stage: 'respond',
   })
 
-  return msg.content[0].type === 'text'
-    ? toWhatsApp(msg.content[0].text)
+  const text = firstText(msg.content)
+  return text !== null
+    ? toWhatsApp(text)
     : `Olá! Eu registro seus gastos separando o que é pessoal (PF) do que é da clínica (PJ). É só me dizer, por exemplo, "gastei 35 na Netflix" ou "paguei 3500 de aluguel do consultório". 😊`
 }
 

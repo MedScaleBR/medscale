@@ -1,6 +1,16 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+
+const g = vi.hoisted(() => ({ create: vi.fn() }))
+vi.mock('@anthropic-ai/sdk', () => ({
+  default: class {
+    messages = { create: (...args: unknown[]) => g.create(...args) }
+  },
+}))
+vi.mock('@/lib/costs/record', () => ({ recordClaudeCost: vi.fn(async () => {}) }))
 import {
   buildQueryMessage,
+  buildConfirmationMessage,
+  buildSmalltalkMessage,
   buildHelpMessage,
   buildChooseTypeMessage,
   buildAskAmountMessage,
@@ -171,5 +181,62 @@ describe('buildUnknownMessage', () => {
     expect(m.toLowerCase()).toContain('quanto gastei')
     expect(m).not.toContain('Não consegui entender')
     expect(m).not.toContain('*') // sem markdown
+  })
+})
+
+// claude-sonnet-5-5 pensa por padrão e o raciocínio conta dentro de max_tokens;
+// o bloco thinking pode vir antes do text.
+describe('chamadas ao Claude — claude-sonnet-5-5', () => {
+  const thinkingThenText = (text: string) => ({
+    content: [
+      { type: 'thinking', thinking: 'pensando', signature: 's' },
+      { type: 'text', text },
+    ],
+    usage: { input_tokens: 1, output_tokens: 1 },
+  })
+  const lastCall = () => g.create.mock.calls.at(-1)![0] as {
+    model: string
+    max_tokens: number
+    output_config: { effort: string }
+  }
+  const entry = {
+    id: 'e', account_id: 'acc1', workspace_id: null, recorded_by_phone: '5511',
+    type: 'pf', direction: 'out', description: 'iFood', amount: 35,
+    category: null, category_id: null, subcategory_id: null,
+    raw_message: 'x', entry_date: '2026-09-08', revenue_entry_id: null, created_at: '',
+  } as FinanceEntry
+
+  beforeEach(() => g.create.mockReset())
+
+  it('confirmação: modelo, esforço baixo, 1024 tokens e texto após thinking', async () => {
+    g.create.mockResolvedValue(thinkingThenText('Registrado!'))
+    const msg = await buildConfirmationMessage(entry, 100, COST_CTX)
+    expect(msg).toContain('Registrado!')
+    expect(lastCall().model).toBe('claude-sonnet-5-5')
+    expect(lastCall().output_config).toEqual({ effort: 'low' })
+    expect(lastCall().max_tokens).toBe(1024)
+  })
+
+  it('confirmação: sem bloco de texto cai no fallback', async () => {
+    g.create.mockResolvedValue({ content: [{ type: 'thinking', thinking: 'x', signature: 's' }], usage: {} })
+    expect(await buildConfirmationMessage(entry, 100, COST_CTX)).toContain('registrado')
+  })
+
+  it('consulta: modelo, esforço baixo, 2048 tokens e texto após thinking', async () => {
+    g.create.mockResolvedValue(thinkingThenText('Você gastou R$ 35.'))
+    const msg = await buildQueryMessage([entry], baseFilters, COST_CTX)
+    expect(msg).toContain('Você gastou')
+    expect(lastCall().model).toBe('claude-sonnet-5-5')
+    expect(lastCall().output_config).toEqual({ effort: 'low' })
+    expect(lastCall().max_tokens).toBe(2048)
+  })
+
+  it('saudação: modelo, esforço baixo, 1024 tokens e texto após thinking', async () => {
+    g.create.mockResolvedValue(thinkingThenText('Olá, doutor!'))
+    const msg = await buildSmalltalkMessage('oi', COST_CTX)
+    expect(msg).toContain('Olá, doutor!')
+    expect(lastCall().model).toBe('claude-sonnet-5-5')
+    expect(lastCall().output_config).toEqual({ effort: 'low' })
+    expect(lastCall().max_tokens).toBe(1024)
   })
 })

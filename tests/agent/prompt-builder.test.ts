@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ANTI_INJECTION_BLOCK, NO_PRIVATE_MESSAGE, buildDynamicSystemPrompt, wrapPatientMessage } from '@/lib/bot/prompt-builder'
+import { ANTI_INJECTION_BLOCK, NO_PRIVATE_MESSAGE, buildDynamicSystemPrompt, buildSystemPromptParts, wrapPatientMessage } from '@/lib/bot/prompt-builder'
 import type { BotConfig } from '@/lib/bot/config'
 
 const BASE: BotConfig = {
@@ -132,15 +132,25 @@ describe('buildDynamicSystemPrompt — horários disponíveis', () => {
   it('deve listar os horários livres por dia', () => {
     const prompt = build({}, { freeSlotsByUnit: { w1: { '2025-09-15': ['08:00', '08:30', '09:00'] } } })
     expect(prompt).toContain('2025-09-15')
-    expect(prompt).toContain('08:00, 08:30, 09:00')
+    expect(prompt).toContain('início 08:00, 08:30, 09:00')
   })
 
-  it('deve resumir quando o dia tem mais de 6 horários', () => {
-    const prompt = build(
-      {},
-      { freeSlotsByUnit: { w1: { '2025-09-15': ['08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '11:30'] } } }
-    )
-    expect(prompt).toContain('e mais 2')
+  it('mostra a oferta calculada e nenhum horário é omitido', () => {
+    const times = ['08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '17:00']
+    const prompt = build({}, { freeSlotsByUnit: { w1: { '2025-09-15': times } }, adjacentSlotsByUnit: { w1: { '2025-09-15': ['09:30'] } } })
+    expect(prompt).toContain('1ª oferta: 08:00 | 2ª oferta: 09:30')
+    expect(prompt).toContain('fim 17:00')
+    expect(prompt).not.toMatch(/\(e mais \d+\)/)
+  })
+
+  it('a regra de dados cadastrais ressalva convênio antes e unidades com agenda externa', () => {
+    expect(build()).toContain('manda perguntar o convênio antes, ou em unidades com agenda externa)')
+  })
+
+  it('o formato de confirmação aceita horário dentro de faixa listada', () => {
+    const prompt = build()
+    expect(prompt).toContain('um horário livre daquele dia naquela unidade (listado ou dentro de uma faixa listada), no formato HH:mm')
+    expect(prompt).not.toContain('um dos horários HH:mm listados')
   })
 
   it('deve avisar quando não há nenhum horário disponível', () => {
@@ -328,8 +338,8 @@ describe('buildDynamicSystemPrompt — lista de espera', () => {
   })
 
   it('sempre ordena as alternativas pela proximidade ao horário pedido', () => {
-    expect(build()).toContain('proximidade ao horário')
-    expect(build({}, { waitlistEnabled: true })).toContain('proximidade ao horário')
+    expect(build()).toContain('ofereça o mais próximo do pedido')
+    expect(build({}, { waitlistEnabled: true })).toContain('ofereça o mais próximo do pedido')
   })
 })
 
@@ -498,5 +508,88 @@ describe('buildDynamicSystemPrompt — dias de atendimento em unidade ProDoctor'
     const linhaPd = prompt.slice(prompt.indexOf('• Clínica Teste (id: w1)'), prompt.indexOf('• Sul (id: w2)'))
     expect(linhaPd).not.toContain('Dias de atendimento')
     expect(prompt).toContain('## Dias de atendimento — IMPORTANTE')
+  })
+})
+
+describe('buildSystemPromptParts — rotina de oferta de horários', () => {
+  const parts = (overrides: Overrides = {}, config: Partial<BotConfig> = {}) =>
+    buildSystemPromptParts({
+      accountName: 'Clínica Teste',
+      config: { ...BASE, ...config },
+      units: [UNIT],
+      freeSlotsByUnit: {},
+      procedureCatalogByUnit: {},
+      isFirstMessage: false,
+      upcomingAppointments: [],
+      insurancePlans: [],
+      ...overrides,
+    })
+  const EXTERNAL: Unit = {
+    ...UNIT,
+    botSettings: { schedulingMode: 'external', intakeFields: [], botInstructions: null } as unknown as Unit['botSettings'],
+  }
+
+  it('a rotina está na parte fixa e a pergunta aberta saiu', () => {
+    const { stable, dynamic } = parts()
+    expect(stable).toContain('## Como oferecer horários')
+    expect(dynamic).not.toContain('## Como oferecer horários')
+    expect(stable).not.toContain('Pergunte qual dia e horário o paciente prefere')
+    expect(stable).not.toContain('até 3 horários')
+    expect(stable).toContain('Ofereça o horário seguindo "Como oferecer horários" abaixo.')
+    expect(stable).toContain('Depois que o paciente aceitar o horário, confirme:')
+  })
+
+  it('escolher período, turno ou dia não é aceitar o horário', () => {
+    const { stable } = parts()
+    expect(stable).toContain('Escolher período, turno ou dia não é aceitar um horário')
+    expect(stable).toContain('ofereça o horário em forma de pergunta e espere o sim')
+  })
+
+  it('só unidades externas: sem a rotina', () => {
+    const { stable } = parts({ units: [EXTERNAL] })
+    expect(stable).not.toContain('## Como oferecer horários')
+  })
+
+  it('informa até quando os horários foram carregados', () => {
+    const units = [{ ...UNIT, bookingOpenUntil: '2025-12-31' }]
+    const { stable, dynamic } = parts({ units, slotsLoadedUntil: '2025-10-20' })
+    expect(dynamic).toContain('Horários carregados até 20/10/2025')
+    expect(stable).not.toContain('Horários carregados até 20/10/2025')
+  })
+
+  it('agenda aberta termina antes da janela: sem a linha', () => {
+    const units = [{ ...UNIT, bookingOpenUntil: '2025-10-01' }]
+    expect(parts({ units, slotsLoadedUntil: '2025-10-20' }).dynamic).not.toContain('Horários carregados até')
+    expect(parts({ units: [{ ...UNIT, bookingOpenUntil: '2025-10-20' }], slotsLoadedUntil: '2025-10-20' }).dynamic)
+      .not.toContain('Horários carregados até')
+  })
+
+  it('agenda sem limite: a linha aparece', () => {
+    expect(parts({ slotsLoadedUntil: '2025-10-20' }).dynamic).toContain('Horários carregados até 20/10/2025')
+  })
+
+  it('várias unidades: a linha acompanha cada unidade com agenda na MedScale', () => {
+    const units = [UNIT, { ...UNIT, id: 'w2', name: 'Sul' }, { ...EXTERNAL, id: 'w3', name: 'Externa' }]
+    const { dynamic } = parts({ units, slotsLoadedUntil: '2025-10-20' })
+    expect(dynamic.split('Horários carregados até 20/10/2025')).toHaveLength(3)
+  })
+
+  it('lista de espera só com o módulo', () => {
+    const off = parts().stable
+    const on = parts({ waitlistEnabled: true }).stable
+    expect(off).toContain('Horário pedido ocupado: diga que esse está ocupado e ofereça o mais próximo do pedido (no máximo 2)')
+    expect(off).not.toContain('LISTA_ESPERA: AAAA-MM-DD')
+    expect(on).toContain('Horário pedido ocupado')
+    expect(on).toContain('LISTA_ESPERA: AAAA-MM-DD')
+    expect(on).toContain('também pode entrar na lista de espera')
+  })
+
+  it('regras de resposta curta, apresentação e confirmação', () => {
+    const { stable, dynamic } = parts({ isFirstMessage: true })
+    expect(stable).toContain('Respostas curtas e naturais: em geral 1 a 3 frases')
+    expect(stable).not.toContain('no máximo 3 parágrafos')
+    expect(stable).toContain('Só se apresente na primeira mensagem da conversa')
+    expect(stable).toContain('sem ela, nada é registrado')
+    expect(dynamic).toContain('Se o paciente já pediu consulta, faça isso na mesma mensagem, em poucas frases.')
   })
 })

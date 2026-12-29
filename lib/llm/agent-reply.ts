@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { buildSystemPromptParts, wrapPatientMessage } from '@/lib/bot/prompt-builder'
 import { recordClaudeCost } from '@/lib/costs/record'
 import type { AgentContext } from '@/lib/llm/agent-context'
+import { slotsWindowEnd } from '@/lib/scheduling/slot-window'
 
 // Etapa 2 do agente: montar o prompt e chamar o Claude. Igual na produção e no
 // simulador — muda só a origem do custo em cost_events.
@@ -56,6 +57,8 @@ export function buildAgentPrompt(ctx: AgentContext): { stable: string; dynamic: 
       teleconsultaEnabled: u.teleconsultaEnabled,
     })),
     freeSlotsByUnit: ctx.freeSlotsByUnit,
+    adjacentSlotsByUnit: ctx.adjacentSlotsByUnit,
+    slotsLoadedUntil: slotsWindowEnd(ctx.now),
     procedureCatalogByUnit: ctx.procedureCatalogByUnit,
     insurancePlans: ctx.insurers.map((i) => i.name),
     insurers: ctx.insurers,

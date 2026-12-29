@@ -13,7 +13,7 @@ const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
 
 // Interpretação usa Opus porque é o único ponto do fluxo onde um erro do
 // modelo vira dado errado no banco (ler "3.500" como 350). O resto do
-// módulo continua no claude-sonnet-4-5 do restante do projeto, onde o
+// módulo usa o claude-sonnet-5-5 do restante do projeto, onde o
 // modelo só redige texto e um erro é cosmético.
 const MODEL = 'claude-opus-5'
 

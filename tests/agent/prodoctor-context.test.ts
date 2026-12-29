@@ -9,11 +9,11 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: async () => g.supabase.client,
 }))
 
-const getFreeSlotsByDayForBot = vi.hoisted(() => vi.fn(async (): Promise<Record<string, string[]>> => ({ '2026-12-09': ['08:00'] })))
+const getBotAvailability = vi.hoisted(() => vi.fn(async (): Promise<{ free: Record<string, string[]>; adjacent: Record<string, string[]> }> => ({ free: { '2026-12-09': ['08:00'] }, adjacent: {} })))
 vi.mock('@/lib/google/availability', () => ({
-  getFreeSlotsByDayForBot,
+  getBotAvailability,
   getFreeSlotsForBot: vi.fn(async () => []),
-  isSlotAvailable: vi.fn(async () => true),
+  findFreeSlot: vi.fn(async () => ({ durationMin: 30 })),
   botSlotsLookaheadDays: () => 30,
 }))
 
@@ -140,11 +140,12 @@ describe('buildAgentContext — ProDoctor', () => {
 
     expect(ctx.freeSlotsByUnit['w-pd']).toEqual({ '2026-12-10': ['09:00', '09:30'] })
     expect(ctx.freeSlotsByUnit.w2).toEqual({ '2026-12-09': ['08:00'] })
+    expect(ctx.adjacentSlotsByUnit['w-pd']).toEqual({})
     expect(ctx.prodoctorUnavailableUnitIds).toEqual([])
     expect(loadProdoctorConnection).toHaveBeenCalledWith(expect.anything(), 'w-pd')
-    expect(getProdoctorFreeSlotsByDay).toHaveBeenCalledWith(expect.anything(), CONN, NOW, { maxDays: 4, openUntil: '2027-01-31' })
-    expect(getFreeSlotsByDayForBot).toHaveBeenCalledTimes(1)
-    expect(getFreeSlotsByDayForBot.mock.calls[0]).toEqual(['w2', NOW, expect.anything()])
+    expect(getProdoctorFreeSlotsByDay).toHaveBeenCalledWith(expect.anything(), CONN, NOW, { openUntil: '2027-01-31' })
+    expect(getBotAvailability).toHaveBeenCalledTimes(1)
+    expect(getBotAvailability.mock.calls[0]).toEqual(['w2', NOW, expect.anything()])
     expect(recordProdoctorResult).not.toHaveBeenCalled()
   })
 
@@ -158,7 +159,7 @@ describe('buildAgentContext — ProDoctor', () => {
     expect(ctx.freeSlotsByUnit['w-pd']).toEqual({})
     expect(ctx.prodoctorUnavailableUnitIds).toEqual(['w-pd'])
     expect(recordProdoctorResult).toHaveBeenCalledWith(expect.anything(), 'w-pd', err)
-    expect(getFreeSlotsByDayForBot).not.toHaveBeenCalled()
+    expect(getBotAvailability).not.toHaveBeenCalled()
   })
 
   it('conexão ilegível ou desligada também marca indisponível, sem chamar o ProDoctor', async () => {
@@ -169,7 +170,7 @@ describe('buildAgentContext — ProDoctor', () => {
     expect(ctx.freeSlotsByUnit['w-pd']).toEqual({})
     expect(ctx.prodoctorUnavailableUnitIds).toEqual(['w-pd'])
     expect(getProdoctorFreeSlotsByDay).not.toHaveBeenCalled()
-    expect(getFreeSlotsByDayForBot).not.toHaveBeenCalled()
+    expect(getBotAvailability).not.toHaveBeenCalled()
   })
   it('falha ao carregar a conexão marca a unidade indisponível sem derrubar o contexto', async () => {
     loadProdoctorConnection.mockRejectedValue(new Error('db down'))

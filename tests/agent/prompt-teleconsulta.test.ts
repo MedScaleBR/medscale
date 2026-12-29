@@ -31,6 +31,13 @@ describe('prompt: presencial ou teleconsulta', () => {
     expect(dynamic).not.toContain('MODALIDADE')
   })
 
+  it('a modalidade só é perguntada depois que o paciente aceita o horário', () => {
+    const { stable } = build([{ ...base, teleconsultaEnabled: true }])
+    expect(stable).toContain('## Como oferecer horários')
+    expect(stable).toContain('Depois que o paciente aceitar um horário, pergunte uma única vez se a consulta vai ser presencial ou por teleconsulta')
+    expect(stable).not.toContain('Quando o paciente quiser agendar, pergunte')
+  })
+
   it('com várias unidades, cita só a que atende teleconsulta', () => {
     const { stable } = build([
       { ...base, name: 'Moema', teleconsultaEnabled: true },

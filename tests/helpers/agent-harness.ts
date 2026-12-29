@@ -29,7 +29,10 @@ export const state = {
   /** Respostas do Claude, consumidas em ordem a cada messages.create. */
   claudeResponses: [] as Array<string | { content: unknown[]; stop_reason?: string }>,
   freeSlots: {} as Record<string, string[]>,
+  adjacentSlots: {} as Record<string, string[]>,
   slotAvailable: true,
+  /** Duração (min) que findFreeSlot devolve para um horário livre. */
+  slotDuration: 30,
   googleConnected: false,
   googleEmail: null as string | null,
   /** Erro a lançar em createEvent (simula falha do Google Calendar). */
@@ -43,24 +46,26 @@ export const createEvent = vi.fn(async () => {
 })
 export const cancelEvent = vi.fn(async () => undefined)
 export const deleteEvent = vi.fn(async () => undefined)
-export const isSlotAvailable = vi.fn(async () => state.slotAvailable)
+export const findFreeSlot = vi.fn(async (): Promise<{ durationMin: number } | null> =>
+  state.slotAvailable ? { durationMin: state.slotDuration } : null)
 export const getFreeSlotsForBot = vi.fn(async (_workspaceId: string, date: Date) => {
   const key = date.toISOString().slice(0, 10)
   return state.freeSlots[key] ?? state.freeSlots['*'] ?? []
 })
-// Busca por período (getFreeSlotsByDayForBot) montada em cima da simulação
-// por dia: os testes continuam controlando os horários por getFreeSlotsForBot.
-export const getFreeSlotsByDayForBot = vi.fn(
+// Busca por período (getBotAvailability) montada em cima da simulação por dia:
+// os testes controlam os horários por getFreeSlotsForBot e os adjacentes por
+// state.adjacentSlots.
+export const getBotAvailability = vi.fn(
   async (workspaceId: string, from: Date, opts: { maxDays?: number; lookaheadDays?: number } = {}) => {
-    const maxDays = opts.maxDays ?? 4
+    const maxDays = opts.maxDays ?? Infinity
     const lookahead = opts.lookaheadDays ?? 35
-    const byDay: Record<string, string[]> = {}
-    for (let i = 1; i <= lookahead && Object.keys(byDay).length < maxDays; i++) {
+    const free: Record<string, string[]> = {}
+    for (let i = 1; i <= lookahead && Object.keys(free).length < maxDays; i++) {
       const day = addDays(from, i)
       const slots = await getFreeSlotsForBot(workspaceId, day)
-      if (slots.length > 0) byDay[format(new TZDate(day, 'America/Sao_Paulo'), 'yyyy-MM-dd')] = slots
+      if (slots.length > 0) free[format(new TZDate(day, 'America/Sao_Paulo'), 'yyyy-MM-dd')] = slots
     }
-    return byDay
+    return { free, adjacent: state.adjacentSlots }
   }
 )
 export const claudeCreate = vi.fn(async () => {
@@ -118,7 +123,9 @@ export function resetAgentHarness(config: SupabaseMockConfig = defaultSupabaseCo
   state.units = [{ ...UNIT }]
   state.claudeResponses = []
   state.freeSlots = { '*': ['08:00', '08:30', '09:00'] }
+  state.adjacentSlots = {}
   state.slotAvailable = true
+  state.slotDuration = 30
   state.googleConnected = false
   state.googleEmail = null
   state.createEventError = null
@@ -126,9 +133,10 @@ export function resetAgentHarness(config: SupabaseMockConfig = defaultSupabaseCo
   createEvent.mockClear()
   cancelEvent.mockClear()
   deleteEvent.mockClear()
-  isSlotAvailable.mockClear()
+  findFreeSlot.mockReset()
+  findFreeSlot.mockImplementation(async () => (state.slotAvailable ? { durationMin: state.slotDuration } : null))
   getFreeSlotsForBot.mockClear()
-  getFreeSlotsByDayForBot.mockClear()
+  getBotAvailability.mockClear()
   claudeCreate.mockClear()
   return state.supabase
 }

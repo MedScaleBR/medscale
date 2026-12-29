@@ -31,7 +31,8 @@ const CACHE_WRITE_1H_MULTIPLIER = 2
 
 // Preços da API da Anthropic, em USD por 1M tokens. `claude-opus-5` é o modelo
 // do interpretador financeiro (lib/finance/interpret.ts); `claude-sonnet-5-5`
-// é o da Clara (lib/llm/agent-reply.ts); `claude-sonnet-4-5` é o das demais.
+// é o da Clara (lib/llm/agent-reply.ts), das respostas do financeiro e do SOAP;
+// `claude-sonnet-4-5` (aposentado em 2026-11-30) fica só para custos históricos.
 const CLAUDE_PRICES: Record<string, ModelPrice> = {
   'claude-sonnet-4-5': { inputPerMTok: 3, outputPerMTok: 15 },
   'claude-sonnet-5-5': { inputPerMTok: 2, outputPerMTok: 10, cacheReadPerMTok: 0.1 },

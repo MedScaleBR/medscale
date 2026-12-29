@@ -15,7 +15,7 @@ vi.mock('@/lib/whatsapp/send', async () => {
 vi.mock('@/lib/crypto', () => ({ decryptToken: (t: string) => `decrypted:${t}`, encryptToken: (t: string) => t }))
 vi.mock('@/lib/google/availability', async () => {
   const h = await import('../helpers/agent-harness')
-  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getFreeSlotsByDayForBot: h.getFreeSlotsByDayForBot, isSlotAvailable: h.isSlotAvailable }
+  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getBotAvailability: h.getBotAvailability, findFreeSlot: h.findFreeSlot }
 })
 vi.mock('@/lib/google/auth', async () => {
   const h = await import('../helpers/agent-harness')
@@ -38,13 +38,14 @@ import {
   state,
   createEvent,
   cancelEvent,
-  isSlotAvailable,
+  findFreeSlot,
   sendWhatsAppMessage,
   PARAMS,
   UNIT_ID,
   lastSentMessage,
 } from '../helpers/agent-harness'
 import { filterValue } from '../helpers/supabase-mock'
+import { UNREGISTERED_BOOKING_MESSAGE } from '@/lib/bot/booking-claim'
 
 const SLOT = '2025-09-15T10:00-03:00'
 const SLOT_ISO = '2025-09-15T13:00:00.000Z'
@@ -168,7 +169,7 @@ describe('processIncomingMessage — agendamento pelo bot', () => {
 
     await processIncomingMessage(PARAMS)
 
-    expect(isSlotAvailable).toHaveBeenCalledWith(UNIT_ID, new Date(SLOT), 30)
+    expect(findFreeSlot).toHaveBeenCalledWith(UNIT_ID, new Date(SLOT))
     const insert = supabase.callsTo('appointments', 'insert')[0]
     expect(insert?.payload).toEqual({
       workspace_id: UNIT_ID,
@@ -187,6 +188,19 @@ describe('processIncomingMessage — agendamento pelo bot', () => {
       procedure_name: null,
       price: null,
     })
+  })
+
+  it('marca com a duração configurada na unidade (60 min): consulta e evento do Google', async () => {
+    const supabase = withAppointmentInsert()
+    state.googleConnected = true
+    state.googleEmail = 'medico@clinica.com'
+    state.slotDuration = 60
+    state.claudeResponses = [`Confirmado!\nAGENDAMENTO_CONFIRMADO: ${SLOT}`]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(supabase.callsTo('appointments', 'insert')[0]?.payload).toHaveProperty('duration_min', 60)
+    expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({ durationMin: 60 }))
   })
 
   it('grava retorno quando o paciente teve consulta realizada nos últimos 30 dias', async () => {
@@ -259,10 +273,10 @@ describe('processIncomingMessage — agendamento pelo bot', () => {
 
     expect(supabase.callsTo('appointments', 'insert')).toHaveLength(0)
     expect(createEvent).not.toHaveBeenCalled()
-    expect(lastSentMessage()).toContain('acabou de ficar indisponível')
+    expect(lastSentMessage()).toContain('acabou de ser ocupado')
     // A mensagem de correção é o que fica salvo — nunca a confirmação falsa.
     const saved = supabase.callsTo('messages', 'insert').at(-1)
-    expect((saved?.payload as { content: string }).content).toContain('acabou de ficar indisponível')
+    expect((saved?.payload as { content: string }).content).toContain('acabou de ser ocupado')
   })
 
   it('deve avisar falha quando o insert do appointment não retorna linha', async () => {
@@ -273,7 +287,7 @@ describe('processIncomingMessage — agendamento pelo bot', () => {
 
     await processIncomingMessage(PARAMS)
 
-    expect(lastSentMessage()).toContain('acabou de ficar indisponível')
+    expect(lastSentMessage()).toContain('acabou de ser ocupado')
   })
 
   it('deve criar o evento no Google Calendar e salvar o gcal_event_id quando o calendário está conectado', async () => {
@@ -332,12 +346,13 @@ describe('processIncomingMessage — agendamento pelo bot', () => {
     // Falha do Google não pode impedir o paciente de agendar — o catch da
     // revalidação assume disponível de propósito.
     const supabase = withAppointmentInsert()
-    isSlotAvailable.mockRejectedValueOnce(new Error('Google fora do ar'))
+    findFreeSlot.mockRejectedValueOnce(new Error('Google fora do ar'))
     state.claudeResponses = [`Confirmado!\nAGENDAMENTO_CONFIRMADO: ${SLOT}`]
 
     await processIncomingMessage(PARAMS)
 
     expect(supabase.callsTo('appointments', 'insert')).toHaveLength(1)
+    expect(supabase.callsTo('appointments', 'insert')[0]?.payload).toHaveProperty('duration_min', 30)
   })
 
   it('deve cancelar o evento no Google quando a consulta cancelada tinha gcal_event_id', async () => {
@@ -406,5 +421,69 @@ describe('processIncomingMessage — handoff dentro do fluxo completo', () => {
 
     const enviadas = (sendWhatsAppMessage.mock.calls as unknown as Array<[{ message: string }]>).map((c) => c[0].message)
     expect(enviadas.join('\n')).not.toContain('[HANDOFF]')
+  })
+})
+
+describe('processIncomingMessage — trava do "agendado" sem registro', () => {
+  beforeEach(() => {
+    resetAgentHarness()
+  })
+
+  it('troca "Agendado!" sem marcador pelo pedido de confirmação e não grava nada', async () => {
+    const supabase = withAppointmentInsert()
+    state.claudeResponses = ['Agendado! Sexta às 8h.']
+
+    await processIncomingMessage(PARAMS)
+
+    expect(lastSentMessage()).toBe(UNREGISTERED_BOOKING_MESSAGE)
+    expect(supabase.callsTo('appointments', 'insert')).toHaveLength(0)
+  })
+
+  it('mantém a frase quando há marcador e a gravação dá certo', async () => {
+    const supabase = withAppointmentInsert()
+    state.claudeResponses = [`Agendado! Sexta às 8h.\nAGENDAMENTO_CONFIRMADO: ${SLOT}`]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(lastSentMessage()).toBe('Agendado! Sexta às 8h.')
+    expect(supabase.callsTo('appointments', 'insert')).toHaveLength(1)
+  })
+
+  it('com [HANDOFF] a frase não é enviada e a transferência acontece', async () => {
+    const supabase = mergeSupabaseConfig({
+      handoff_hours: { select: { data: [] } },
+      handoff_logs: { insert: { data: null } },
+    })
+    state.claudeResponses = ['[HANDOFF] Agendado! Sexta às 8h.']
+
+    await processIncomingMessage(PARAMS)
+
+    const enviadas = (sendWhatsAppMessage.mock.calls as unknown as Array<[{ message: string }]>).map((c) => c[0].message)
+    expect(enviadas.join('\n')).not.toContain('Agendado')
+    expect(enviadas.join('\n')).not.toContain(UNREGISTERED_BOOKING_MESSAGE)
+    expect(enviadas).toContain('Contato: +5511999998888')
+    expect(supabase.callsTo('conversations', 'update').at(-1)?.payload).toMatchObject({ status: 'handoff', bot_paused: true })
+  })
+
+  it('marcador bloqueado por convênio: vale a mensagem do convênio, não a da trava', async () => {
+    withAppointmentInsert()
+    state.claudeResponses = [`Agendado! Sexta às 8h.\nAGENDAMENTO_CONFIRMADO: ${SLOT}\nCONVENIO_ID: ${INSURER_ID}`]
+
+    await processIncomingMessage(PARAMS)
+
+    expect(lastSentMessage()).toContain('convênio')
+    expect(lastSentMessage()).not.toBe(UNREGISTERED_BOOKING_MESSAGE)
+  })
+
+  it('o aviso no log leva só o id da conversa', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    state.claudeResponses = ['Agendado! Sexta às 8h.']
+
+    await processIncomingMessage(PARAMS)
+
+    const logged = warn.mock.calls.map((c) => c.join(' ')).filter((l) => l.includes('booking_not_registered'))
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).not.toContain('Sexta')
+    warn.mockRestore()
   })
 })

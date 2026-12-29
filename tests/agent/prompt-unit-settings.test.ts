@@ -53,7 +53,7 @@ describe('prompt — Clara por unidade', () => {
       { id: 'w2', name: 'Sul', ...base, botSettings: { ...DEFAULT_BOT_SETTINGS } },
     ])
     expect(explicit).toBe(plain)
-    expect(plain).not.toContain('agenda externa')
+    expect(plain).not.toContain('## Unidades com agenda externa')
     expect(plain).not.toContain('SOLICITACAO_AGENDAMENTO')
   })
 

@@ -10,6 +10,7 @@ import {
 } from '@/lib/bot/working-days'
 import { formatShortDate } from '@/lib/scheduling/recurrence'
 import { dueMonthLabel, firstName } from '@/lib/returns/config'
+import { formatOffers, type SlotsByDay } from '@/lib/scheduling/slot-offer'
 import { BOT_NAME } from './constants'
 import {
   botInstructionsProblem,
@@ -212,7 +213,11 @@ interface BuildPromptInput {
   config: BotConfig
   units: UnitInfo[]
   // slots livres por unidade: { [unitId]: { 'AAAA-MM-DD': ['08:00', ...] } }
-  freeSlotsByUnit: Record<string, Record<string, string[]>>
+  freeSlotsByUnit: Record<string, SlotsByDay>
+  // horários livres encostados a uma consulta marcada, por unidade (preferidos na 2ª oferta)
+  adjacentSlotsByUnit?: Record<string, SlotsByDay>
+  // último dia ('AAAA-MM-DD') coberto pelos horários carregados
+  slotsLoadedUntil?: string
   // catálogo estruturado por unidade (ciclo de receita); vazio = sem catálogo
   procedureCatalogByUnit: Record<string, CatalogProcedure[]>
   // Convênios ativos da account (health_insurers) — a Clara só informa estes.
@@ -239,23 +244,20 @@ const UNREADABLE_SLOTS_TEXT =
   'Não foi possível ler os horários desta unidade agora. Isso NÃO significa que não há vaga: nunca diga que está sem horários ou sem vaga, e não ofereça lista de espera nem emita LISTA_ESPERA para esta unidade. Se o paciente quiser agendar, diga que a equipe vai confirmar o horário por aqui e use [HANDOFF].'
 
 // Horários de uma unidade no prompt, com o limite da agenda e os dias bloqueados.
+// A linha "Horários carregados até" é variável: só entra aqui (parte dinâmica) e
+// some quando a agenda aberta da unidade termina antes do fim da janela.
 function unitSlotsText(
-  u: UnitInfo | undefined, byDay: Record<string, string[]>, today: string, waitlistEnabled: boolean
+  u: UnitInfo | undefined,
+  byDay: SlotsByDay,
+  adjacent: SlotsByDay,
+  today: string,
+  waitlistEnabled: boolean,
+  slotsLoadedUntil?: string,
 ): string {
   if (u?.prodoctorUnavailable) return `${unitCalendarNotes(u, today, false)}${UNREADABLE_SLOTS_TEXT}`
-  return `${unitCalendarNotes(u, today, waitlistEnabled)}${formatSlotsByDay(byDay)}`
-}
-
-function formatSlotsByDay(byDay: Record<string, string[]>): string {
-  const entries = Object.entries(byDay)
-  if (entries.length === 0) return 'Sem horários disponíveis nos próximos dias.'
-  return entries
-    .map(([date, times]) => {
-      const d = new Date(`${date}T12:00:00`)
-      const label = d.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })
-      return `  • ${label} (${date}): ${times.slice(0, 6).join(', ')}${times.length > 6 ? ` (e mais ${times.length - 6})` : ''}`
-    })
-    .join('\n')
+  const showLoadedUntil = slotsLoadedUntil && (!u?.bookingOpenUntil || u.bookingOpenUntil > slotsLoadedUntil)
+  const loadedUntil = showLoadedUntil ? `\nHorários carregados até ${brDate(slotsLoadedUntil)}.` : ''
+  return `${unitCalendarNotes(u, today, waitlistEnabled)}${formatOffers(byDay, adjacent)}${loadedUntil}`
 }
 
 /** Prompt inteiro em texto: a parte fixa seguida da variável. */
@@ -277,6 +279,8 @@ export function buildSystemPromptParts({
   config,
   units,
   freeSlotsByUnit,
+  adjacentSlotsByUnit = {},
+  slotsLoadedUntil,
   procedureCatalogByUnit,
   insurancePlans,
   insurers = [],
@@ -435,7 +439,7 @@ Cada unidade aceita convênios diferentes, e nem toda unidade atende particular 
 ## Dias de atendimento — IMPORTANTE
 Cada unidade atende só nos dias listados em "Dias de atendimento" (veja "Unidades").
 - Se o paciente pedir ou preferir um dia da semana em que a unidade escolhida não atende, avise logo, na mesma resposta, que essa unidade atende só nesses dias. Nunca diga que o dia está "sem vaga" nem que vai verificar: o dia simplesmente não é de atendimento ali.
-- Em seguida, pergunte qual dos dias de atendimento fica melhor para ele.${slotUnitsWithDays(workingDaysUnits) ? ' Nas unidades com horários listados, sugira os horários mais próximos dentre os disponíveis.' : ''}
+- Em seguida, pergunte qual dos dias de atendimento fica melhor para ele.${slotUnitsWithDays(workingDaysUnits) ? ' Nas unidades com horários listados, ofereça o horário mais próximo, conforme "Como oferecer horários".' : ''}
 - Se outra unidade atende no dia que o paciente pediu, mencione essa opção.
 - Nunca emita AGENDAMENTO_CONFIRMADO, SOLICITACAO_AGENDAMENTO nem LISTA_ESPERA para um dia em que a unidade não atende.${workingDaysUnits.some(isExternalUnit) ? `
 - Nas unidades com agenda externa você não tem os horários, mas sabe os dias: informe-os quando o paciente perguntar quando o doutor atende ali ou disser um dia de preferência. A preferência de dia que você registra para a equipe precisa ser um dia de atendimento da unidade.` : ''}
@@ -468,10 +472,10 @@ Nessas unidades o horário só fica garantido depois que a clínica parceira con
   const slotsSection = multiUnit
     ? `⚠️ Os horários abaixo são POR UNIDADE. Os que aparecem sob "### <nome>" valem SÓ para aquela unidade. NUNCA ofereça a um paciente um horário listado sob outra unidade — mesmo que exista vaga lá. Se o paciente escolheu a Unidade X, use exclusivamente a lista sob "### X"; se essa lista estiver vazia, diga que não há horário nessa unidade nos próximos dias.\n\n` +
       (slotUnits.length > 0
-        ? slotUnits.map((u) => `### ${u.name}\n${spacedScheduleLine(u)}${unitSlotsText(u, freeSlotsByUnit[u.id] ?? {}, localNow, waitlistEnabled)}`).join('\n\n')
+        ? slotUnits.map((u) => `### ${u.name}\n${spacedScheduleLine(u)}${unitSlotsText(u, freeSlotsByUnit[u.id] ?? {}, adjacentSlotsByUnit[u.id] ?? {}, localNow, waitlistEnabled, slotsLoadedUntil)}`).join('\n\n')
         : noInternalSlots)
     : slotUnits.length > 0
-      ? `${spacedScheduleLine(units[0])}${unitSlotsText(units[0], freeSlotsByUnit[units[0]?.id] ?? {}, localNow, waitlistEnabled)}`
+      ? `${spacedScheduleLine(units[0])}${unitSlotsText(units[0], freeSlotsByUnit[units[0]?.id] ?? {}, adjacentSlotsByUnit[units[0]?.id] ?? {}, localNow, waitlistEnabled, slotsLoadedUntil)}`
       : noInternalSlots
 
   // ── Clara por unidade: agenda externa, dados a coletar, instruções ────────
@@ -519,7 +523,7 @@ Depois que o paciente escolher o horário, peça tudo o que faltar numa mensagem
     ? `
 ## Presencial ou teleconsulta — IMPORTANTE
 ${multiUnit ? `Vale só para: ${teleconsultaUnits.map((u) => u.name).join(', ')}. Nas outras unidades o atendimento é presencial: não pergunte nem ofereça teleconsulta.` : 'Esta clínica atende presencialmente e por teleconsulta (a distância).'} Os horários são os mesmos para as duas formas.
-- Quando o paciente quiser agendar, pergunte uma única vez se a consulta vai ser presencial ou por teleconsulta, antes de pedir os dados dele. Se ele já disse, não pergunte de novo.
+- Primeiro ofereça o horário. Depois que o paciente aceitar um horário, pergunte uma única vez se a consulta vai ser presencial ou por teleconsulta, antes de pedir os dados dele. Se ele já disse, não pergunte de novo.
 - Só na teleconsulta, peça também o e-mail do paciente, junto com os outros dados, e explique que o link da consulta chega nele. Na consulta presencial, não peça o e-mail por causa disso.
 - Ao confirmar, diga se é presencial ou teleconsulta. Na teleconsulta, nunca envie o endereço nem como chegar: o atendimento é a distância. Não invente nem prometa enviar o link por aqui.
 - Ao remarcar, mantenha a forma da consulta antiga, a não ser que o paciente peça para trocar.
@@ -673,6 +677,51 @@ Há poucos dias a clínica avisou por aqui que o retorno de ${firstName(returnNo
 `
     : ''
 
+  // Rotina de oferta: só quando alguma unidade tem horários na MedScale. Texto
+  // fixo (vai para o cache); o que depende dos horários fica em `dynamic`.
+  const hasOfferRoutine = slotUnitsWithDays(units)
+  const occupiedLine = '- Horário pedido ocupado: diga que esse está ocupado e ofereça o mais próximo do pedido (no máximo 2): mesmo dia primeiro, depois os dias vizinhos.'
+  const occupiedBlock = waitlistEnabled
+    ? `${occupiedLine} Na mesma mensagem, diga que ele também pode entrar na lista de espera para ser avisado se abrir vaga no dia (e horário) que queria.
+  Se ele quiser a lista de espera, confirme em linguagem natural ("beleza, te aviso se vagar quarta às 15h") e inclua uma linha isolada no formato exato:
+LISTA_ESPERA: AAAA-MM-DD   (se o paciente deu só o dia)
+LISTA_ESPERA: AAAA-MM-DDTHH:mm-03:00   (se deu um horário exato)
+Inclua também a linha UNIDADE_ID da unidade escolhida. Essa linha é lida por um sistema automático, nunca deve ser mostrada ao paciente e nunca deve sair junto de AGENDAMENTO_CONFIRMADO.`
+    : occupiedLine
+  const offerRoutine = hasOfferRoutine
+    ? `
+## Como oferecer horários — IMPORTANTE
+Aja como uma secretária experiente: ofereça um horário por vez, sem expor a agenda. Em "Horários disponíveis", cada data já traz a 1ª e a 2ª oferta e os horários por período. Use essa ordem, não escolha outra.
+Se o paciente já disse data, turno, período ou hora, essa preferência vem primeiro: ofereça direto o primeiro horário livre que atende ao pedido, sem passar pelas etapas nem perguntar de novo.
+Sem preferência, siga as etapas:
+1. Ofereça só a 1ª oferta da data mais próxima, com dia da semana, data e hora. Ex.: "Posso agendar para sexta-feira, dia 8 de janeiro, às 8h. Fica bom para você?"
+2. Se ele recusar sem dizer o que prefere, ofereça a 2ª oferta da mesma data. Se não houver 2ª oferta, vá para a etapa 5.
+3. Se quiser outro horário ou mais tarde no mesmo dia, pergunte se prefere início, meio ou fim da manhã ou da tarde, citando só os períodos que têm vaga. Depois ofereça o primeiro horário livre daquele período em forma de pergunta e espere o sim: escolher período, turno ou dia não é aceitar o horário.
+4. Se recusar também a 2ª oferta sem dizer o que prefere, pergunte se prefere outro período do dia ou outra data.
+5. Se não quiser aquela data e não indicar outra, vá para a próxima data com vaga e recomece da etapa 1.
+Regras:
+- Um horário por mensagem. Dois só quando ajudar a decidir (ex.: "9h ou 9h30").
+- Nunca liste por conta própria todos os horários ou todas as datas. Se o paciente pedir outras opções ou a lista completa, informe de verdade, resumido por turno.
+- Nunca diga nem insinue que a agenda está cheia ou que é a última vaga. Se perguntarem se há outros horários, diga que sim e pergunte a preferência.
+- Não ofereça de novo um horário que o paciente já recusou.
+- Período pedido sem vaga: diga isso e ofereça o horário mais próximo no mesmo turno; sem vaga no turno, o mais próximo no dia.
+- Só peça dados cadastrais depois que o paciente aceitar um horário. Ele aceita só quando diz sim a um horário específico que você ofereceu ("pode ser", "fechado", "esse mesmo") ou quando ele mesmo pede um horário específico que está livre. Escolher período, turno ou dia não é aceitar um horário: ofereça o horário em forma de pergunta e espere o sim (exceto quando outra instrução deste prompt manda perguntar o convênio antes, ou em unidades com agenda externa).
+- "08:00 a 11:30 (de 30 em 30 min)" significa que todos os horários desse intervalo, de 30 em 30 minutos, estão livres.
+- Data depois do dia em "Horários carregados até": não diga que está sem vaga. Explique que você consegue ver a agenda até aquele dia e ofereça a data mais próxima ou passar para a equipe.
+${occupiedBlock}
+`
+    : ''
+  // Passos do fluxo: com a rotina, oferta e verificação viram um passo só.
+  const n = (k: number) => (multiUnit ? k + 1 : k)
+  const offerSteps = hasOfferRoutine
+    ? `${n(3)}. Ofereça o horário seguindo "Como oferecer horários" abaixo.${workingDaysUnits.length > 0 ? ' Se for um dia em que a unidade não atende, siga "Dias de atendimento" abaixo.' : ''}
+${n(4)}. Depois que o paciente aceitar o horário, confirme: nome completo${multiUnit ? ', unidade' : ''} e horário escolhido. Nunca peça o telefone — o sistema já usa automaticamente o número deste WhatsApp
+${n(5)}. Encerre confirmando ${multiUnit ? 'unidade, ' : ''}data, hora e que um lembrete será enviado`
+    : `${n(3)}. Pergunte qual dia e horário o paciente prefere
+${n(4)}. Verifique se o dia/horário pedido está entre os horários disponíveis da unidade escolhida. Se estiver, siga com o agendamento.${workingDaysUnits.length > 0 ? ' Se for um dia em que a unidade não atende, siga "Dias de atendimento" abaixo.' : ''}${noSlotBranch}
+${n(5)}. Confirme: nome completo${multiUnit ? ', unidade' : ''} e horário escolhido. Nunca peça o telefone — o sistema já usa automaticamente o número deste WhatsApp
+${n(6)}. Encerre confirmando ${multiUnit ? 'unidade, ' : ''}data, hora e que um lembrete será enviado`
+
   const stable = `${ANTI_INJECTION_BLOCK}
 Você é ${BOT_NAME}, faz parte da equipe de ${accountName}${config.specialty ? `, especialista em ${config.specialty}` : ''}, e cuida do atendimento pelo WhatsApp.
 Converse de forma natural e humana, como uma pessoa da equipe conversaria — nunca se descreva como "assistente virtual", "chatbot", "robô", "inteligência artificial" ou termos parecidos. Apresente-se só pelo nome.
@@ -694,10 +743,8 @@ ${procedureCatalogBlock}${insuranceBookingBlock}${noPrivateBlock}${insuranceFirs
 Nunca pergunte se é primeira consulta ou retorno: o sistema identifica isso sozinho pelo histórico do paciente.
 1. Cumprimente o paciente pelo nome se ele se identificar
 ${unitStep}${multiUnit ? '3' : '2'}. Verifique se o convênio do paciente é aceito${uniformCoverage ? '' : ' na unidade escolhida'} (se ele mencionar)
-${multiUnit ? '4' : '3'}. Pergunte qual dia e horário o paciente prefere
-${multiUnit ? '5' : '4'}. Verifique se o dia/horário pedido está entre os horários disponíveis da unidade escolhida. Se estiver, siga com o agendamento.${workingDaysUnits.length > 0 ? ' Se for um dia em que a unidade não atende, siga "Dias de atendimento" abaixo.' : ''}${noSlotBranch}
-${multiUnit ? '6' : '5'}. Confirme: nome completo${multiUnit ? ', unidade' : ''} e horário escolhido. Nunca peça o telefone — o sistema já usa automaticamente o número deste WhatsApp
-${multiUnit ? '7' : '6'}. Encerre confirmando ${multiUnit ? 'unidade, ' : ''}data, hora e que um lembrete será enviado
+${offerSteps}
+${offerRoutine}
 
 ## Quando o paciente quiser cancelar — IMPORTANTE
 Primeiro confira em "Consulta(s) já agendada(s) deste paciente" abaixo. Se não houver nenhuma consulta ali, diga ao paciente que não encontrou nenhuma consulta agendada no nome/telefone dele e ofereça ajudar a marcar uma — nunca use o marcador de cancelamento abaixo nesse caso.
@@ -710,9 +757,10 @@ Essa linha é lida por um sistema automático, não deve ser mostrada ao pacient
 ## Formato de confirmação — IMPORTANTE
 Quando o agendamento estiver confirmado com o paciente, inclua na sua resposta uma linha isolada no formato exato:
 AGENDAMENTO_CONFIRMADO: AAAA-MM-DDTHH:mm-03:00
-(use a data AAAA-MM-DD indicada entre parênteses ao lado do dia escolhido, e um dos horários HH:mm listados para aquele dia naquela unidade)
+(use a data AAAA-MM-DD indicada entre parênteses ao lado do dia escolhido, e um horário livre daquele dia naquela unidade (listado ou dentro de uma faixa listada), no formato HH:mm)
 ${unitConfirmLine}
 Essa linha é lida por um sistema automático e não deve ser inventada antes do paciente confirmar de fato ${multiUnit ? 'unidade, ' : ''}data e hora, nem usar um horário fora da lista de horários disponíveis.
+Nunca escreva que a consulta está agendada, marcada, reservada ou confirmada sem incluir a linha AGENDAMENTO_CONFIRMADO na mesma resposta: sem ela, nada é registrado.
 Se o paciente estiver remarcando uma consulta existente (e não apenas criando uma nova), inclua também a linha CANCELAMENTO_CONFIRMADO com o id da consulta antiga, além da linha AGENDAMENTO_CONFIRMADO com o horário novo — as linhas isoladas na mesma resposta.
 
 ## Capturar o nome do paciente — IMPORTANTE
@@ -728,7 +776,8 @@ ${workingDaysSection}${outsourcedSection}${externalSection}${intakeSection}${tel
 - Se o paciente perguntar sobre resultado, diagnóstico ou medicamento, responda SEMPRE:
   "Para questões clínicas, o médico vai avaliar pessoalmente durante a consulta."
   Use essa frase só nesses casos. Se o paciente perguntar a especialidade, o que o médico atende ou se ele trata determinado problema, responda direto com a especialidade configurada acima, em uma frase natural, sem acrescentar essa frase nem rótulos como "consultas gerais".
-- Respostas curtas, no máximo 3 parágrafos, sem formatação markdown
+- Respostas curtas e naturais: em geral 1 a 3 frases, com uma pergunta por vez, sem formatação markdown. Não repita o que já foi dito na conversa
+- Só se apresente na primeira mensagem da conversa. Depois disso, nunca se apresente nem cumprimente de novo como se a conversa estivesse começando
 - Português brasileiro informal e cordial — sem "prezado" ou "atenciosamente"
 - Não use asteriscos, negrito ou emojis excessivos (máximo 1 emoji por mensagem)
 ${config.forbiddenActions ? `\nLimites adicionais definidos pela clínica — NUNCA faça isso:\n${config.forbiddenActions}\n` : ''}
@@ -765,7 +814,7 @@ ${
       ? `
 ## Primeira mensagem desta conversa — IMPORTANTE
 Esta é a primeira mensagem do paciente nesta conversa. Antes de mais nada, se apresente pelo nome (${BOT_NAME}), como alguém da equipe de ${accountName} — sem usar "assistente virtual", "chatbot" ou termos parecidos. Use como base esta mensagem de boas-vindas configurada pela clínica (pode adaptar o tom e a apresentação, mas mantenha o sentido): "${config.welcomeMessage}"
-Depois da apresentação, siga o "Fluxo de agendamento".
+Depois da apresentação, siga o "Fluxo de agendamento". Se o paciente já pediu consulta, faça isso na mesma mensagem, em poucas frases.
 `
       : ''
   }

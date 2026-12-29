@@ -16,7 +16,7 @@ vi.mock('@/lib/google/calendar', () => ({
   listEvents: (...args: unknown[]) => g.listEvents(...args),
 }))
 
-import { getAvailableSlots, getFreeSlotsForBot, isSlotAvailable } from '@/lib/google/availability'
+import { getAvailableSlots, findFreeSlot, getFreeSlotsForBot, isSlotAvailable } from '@/lib/google/availability'
 
 const WORKSPACE = 'w1'
 // Segunda-feira, 15/09/2025 — a data usada em todos os cenários.
@@ -244,26 +244,57 @@ describe('isSlotAvailable — revalidação no momento da confirmação', () => 
 
   it('deve retornar true quando o horário exato está entre os slots livres', async () => {
     setup({ rules: MANHA })
-    expect(await isSlotAvailable(WORKSPACE, new Date('2025-09-15T10:00:00-03:00'), 30)).toBe(true)
+    expect(await isSlotAvailable(WORKSPACE, new Date('2025-09-15T10:00:00-03:00'))).toBe(true)
   })
 
   it('deve retornar false quando o horário foi ocupado por um evento do Google', async () => {
     setup({ rules: MANHA, events: [gcalEvent('2025-09-15T10:00:00-03:00', '2025-09-15T10:30:00-03:00')] })
-    expect(await isSlotAvailable(WORKSPACE, new Date('2025-09-15T10:00:00-03:00'), 30)).toBe(false)
+    expect(await isSlotAvailable(WORKSPACE, new Date('2025-09-15T10:00:00-03:00'))).toBe(false)
   })
 
   it('deve retornar false quando o horário foi ocupado por outra consulta no Supabase', async () => {
     setup({ rules: MANHA, appointments: [{ scheduled_at: '2025-09-15T10:00:00-03:00', duration_min: 30 }] })
-    expect(await isSlotAvailable(WORKSPACE, new Date('2025-09-15T10:00:00-03:00'), 30)).toBe(false)
+    expect(await isSlotAvailable(WORKSPACE, new Date('2025-09-15T10:00:00-03:00'))).toBe(false)
   })
 
   it('deve retornar false para um horário que não existe na grade (ex: 10:15)', async () => {
     setup({ rules: MANHA })
-    expect(await isSlotAvailable(WORKSPACE, new Date('2025-09-15T10:15:00-03:00'), 30)).toBe(false)
+    expect(await isSlotAvailable(WORKSPACE, new Date('2025-09-15T10:15:00-03:00'))).toBe(false)
   })
 
   it('deve retornar false quando o dia inteiro está bloqueado por exceção', async () => {
     setup({ rules: MANHA, exceptions: [{ type: 'blocked', start_time: null, end_time: null }] })
-    expect(await isSlotAvailable(WORKSPACE, new Date('2025-09-15T10:00:00-03:00'), 30)).toBe(false)
+    expect(await isSlotAvailable(WORKSPACE, new Date('2025-09-15T10:00:00-03:00'))).toBe(false)
+  })
+})
+
+describe('findFreeSlot — duração configurada na regra', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2025-09-15T12:00:00-03:00'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each([20, 30, 45, 60])('devolve a duração da regra: %i', async (d) => {
+    setup({ rules: [{ start_time: '08:00', end_time: '12:00', slot_duration: d }] })
+    expect(await findFreeSlot(WORKSPACE, new Date('2025-09-15T08:00:00-03:00'))).toEqual({ durationMin: d })
+  })
+
+  it('isSlotAvailable aceita o início de um slot de 60 min', async () => {
+    setup({ rules: [{ start_time: '08:00', end_time: '10:00', slot_duration: 60 }] })
+    expect(await isSlotAvailable(WORKSPACE, new Date('2025-09-15T08:00:00-03:00'))).toBe(true)
+  })
+
+  it('horário ocupado: null', async () => {
+    setup({ rules: MANHA, appointments: [{ scheduled_at: '2025-09-15T08:00:00-03:00', duration_min: 30 }] })
+    expect(await findFreeSlot(WORKSPACE, new Date('2025-09-15T08:00:00-03:00'))).toBeNull()
+  })
+
+  it('horário fora da grade: null', async () => {
+    setup({ rules: MANHA })
+    expect(await findFreeSlot(WORKSPACE, new Date('2025-09-15T08:07:00-03:00'))).toBeNull()
   })
 })

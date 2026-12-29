@@ -20,7 +20,7 @@ vi.mock('@/lib/whatsapp/send', async () => {
 vi.mock('@/lib/crypto', () => ({ decryptToken: (t: string) => `decrypted:${t}`, encryptToken: (t: string) => t }))
 vi.mock('@/lib/google/availability', async () => {
   const h = await import('../helpers/agent-harness')
-  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getFreeSlotsByDayForBot: h.getFreeSlotsByDayForBot, isSlotAvailable: h.isSlotAvailable }
+  return { getFreeSlotsForBot: h.getFreeSlotsForBot, getBotAvailability: h.getBotAvailability, findFreeSlot: h.findFreeSlot }
 })
 vi.mock('@/lib/google/auth', () => ({ isGoogleConnected: async () => ({ connected: true, email: 'dr@clinica.com' }) }))
 vi.mock('@/lib/google/calendar', async () => {
@@ -35,7 +35,7 @@ vi.mock('@/lib/realtime/broadcast', () => ({ broadcastToWorkspace, workspaceChan
 vi.mock('@/lib/push/send', () => ({ sendHandoffPush }))
 
 import { runSimulation, parseSimulationInput, type SimulationInput } from '@/lib/llm/simulate'
-import { claudeCreate, createEvent, getFreeSlotsForBot, isSlotAvailable, mergeSupabaseConfig, resetAgentHarness, sendWhatsAppMessage, state, UNIT } from '../helpers/agent-harness'
+import { claudeCreate, createEvent, getFreeSlotsForBot, findFreeSlot, mergeSupabaseConfig, resetAgentHarness, sendWhatsAppMessage, state, UNIT } from '../helpers/agent-harness'
 
 const ACCOUNT = '11111111-1111-4111-8111-111111111111'
 const W1 = '22222222-2222-4222-8222-222222222222'
@@ -76,7 +76,7 @@ function expectNoRealEffect(s: ReturnType<typeof setup>) {
   expect(createEvent).not.toHaveBeenCalled()
   expect(sendHandoffPush).not.toHaveBeenCalled()
   expect(broadcastToWorkspace).not.toHaveBeenCalled()
-  expect(isSlotAvailable).not.toHaveBeenCalled()
+  expect(findFreeSlot).not.toHaveBeenCalled()
 }
 
 const STAFF = { staffUserId: 'staff-1' }
