@@ -50,6 +50,9 @@ beforeAll(async () => {
   `)
   migration = await readFile('supabase/migration_bot_todas_unidades.sql', 'utf8')
   await db.exec(migration)
+  // Versão otimizada das mesmas políticas: as regras abaixo valem com ela.
+  migration = await readFile('supabase/migration_conversas_rls_performance.sql', 'utf8')
+  await db.exec(migration)
 }, 30000)
 
 afterAll(async () => { await db?.close() })
@@ -111,5 +114,13 @@ describe('RLS das conversas do /bot', () => {
     await asUser(ids.owner)
     const r = await db.query("update public.conversations set patient_phone = '9' where id = $1 returning id", [ids.convNoUnit])
     expect(r.rows).toHaveLength(1)
+  })
+
+  it('não reexecuta as funções de permissão a cada linha', async () => {
+    await asUser(ids.owner)
+    const plan = await db.query<{ 'QUERY PLAN': string }>('explain (verbose) select id from public.messages')
+    const filters = plan.rows.map((r) => r['QUERY PLAN']).filter((l) => l.includes('Filter:')).join('\n')
+    expect(filters).toContain('InitPlan')
+    expect(filters).not.toMatch(/my_(workspace|account)_ids/)
   })
 })
